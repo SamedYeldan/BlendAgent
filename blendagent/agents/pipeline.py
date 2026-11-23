@@ -1,0 +1,190 @@
+"""Full BlendAgent pipeline as one LangGraph graph.
+
+    plan -> write_code -> execute -> validate --ok--> critic --approved--> END
+              ^                         |                |
+              +------ crash/geometry ---+                |
+              +------------- visual issues --------------+
+
+Switches make the same graph serve as all benchmark variants:
+    use_planner=False, use_critic=False  -> "coder" (self-correcting coder only)
+    use_planner=True,  use_critic=True   -> "full"  (whole system)
+Loop limits: max_code_attempts (code generations in total) and max_critic_rounds.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import TypedDict
+
+from langgraph.graph import END, StateGraph
+
+from blendagent.agents.critic import critique
+from blendagent.agents.planner import make_plan, plan_to_text
+from blendagent.codegen import SYSTEM_PROMPT, extract_code
+from blendagent.llm import DEV_MODEL, chat
+from blendagent.tools.executor import execute_script
+from blendagent.tools.validator import format_issues, validate_scene
+
+
+class State(TypedDict, total=False):
+    prompt: str
+    model: str
+    use_planner: bool
+    use_critic: bool
+    max_code_attempts: int
+    max_critic_rounds: int
+    plan: dict | None
+    plan_text: str | None
+    code: str
+    attempt: int
+    result: dict
+    validation: dict
+    review: dict | None
+    critic_rounds: int
+    llm_calls: int
+    history: list[dict]
+
+
+# ---------- helpers ----------
+
+def _scene_table(objects: list[dict]) -> str:
+    rows = ["name | dimensions (x,y,z) | bbox_min (x,y,z) | bbox_max (x,y,z)"]
+    for o in objects:
+        if "bbox_min" in o:
+            rows.append(f"{o['name']} | {o['dimensions']} | {o['bbox_min']} | {o['bbox_max']}")
+    return "\n".join(rows)
+
+
+def _feedback(state: State) -> str:
+    r, v, rev = state["result"], state["validation"], state.get("review")
+    parts = [f"Your previous script (attempt {state['attempt']}) has problems. Fix them and "
+             "return the COMPLETE corrected script."]
+    if not r["success"]:
+        parts.append("It crashed with this error:\n" + (r.get("error") or "").strip()[-1500:])
+    elif not v["ok"]:
+        errors = [i for i in v["issues"] if i["severity"] == "error"]
+        parts.append("Geometry check errors:\n" + format_issues({"issues": errors}))
+    elif rev and not rev["approved"]:
+        parts.append(f"The geometry checks passed, but a visual reviewer looked at renders and rejected "
+                     f"it (score {rev['score']}/10):\n- " + "\n- ".join(rev["issues"]))
+    if r.get("objects"):
+        parts.append("Objects as they ended up in the scene (metres). Compare these real "
+                     "dimensions with the ones you intended:\n" + _scene_table(r["objects"]))
+    return "\n\n".join(parts)
+
+
+def _log(state: State, **entry) -> list[dict]:
+    return state.get("history", []) + [entry]
+
+
+# ---------- nodes ----------
+
+def plan_node(state: State) -> State:
+    out = make_plan(state["prompt"], model=state.get("model", DEV_MODEL))
+    plan = out["plan"] if out["plan"] and out["plan"].get("parts") else None
+    return {"plan": plan, "plan_text": plan_to_text(plan) if plan else None,
+            "llm_calls": state.get("llm_calls", 0) + out["llm_calls"],
+            "history": _log(state, step="plan", parts=len(plan["parts"]) if plan else 0,
+                            plan_problems=out["problems"])}
+
+
+def write_code(state: State) -> State:
+    if state.get("code") and not state.get("attempt"):
+        return {"attempt": 1}   # repair mode: caller supplied the first script
+    request = f"Create: {state['prompt']}"
+    if state.get("plan_text"):
+        request += ("\n\nFollow this part plan exactly. Create one object per part, named exactly as in "
+                    "the plan, with these dimensions and center locations:\n" + state["plan_text"])
+    messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": request}]
+    if state.get("code"):
+        # Keep context short: only the last attempt + its feedback, not the whole history.
+        messages += [{"role": "assistant", "content": f"```python\n{state['code']}\n```"},
+                     {"role": "user", "content": _feedback(state)}]
+    reply = chat(messages, model=state.get("model", DEV_MODEL))
+    return {"code": extract_code(reply), "attempt": state.get("attempt", 0) + 1,
+            "llm_calls": state.get("llm_calls", 0) + 1, "review": None}
+
+
+def execute(state: State) -> State:
+    return {"result": execute_script(state["code"], run_name=f"{state['prompt']}_try{state['attempt']}")}
+
+
+def validate(state: State) -> State:
+    r = state["result"]
+    v = validate_scene(r["objects"], state["prompt"], plan=state.get("plan"))
+    return {"validation": v,
+            "history": _log(state, step="code", attempt=state["attempt"], executed=r["success"],
+                            valid=v["ok"], out_dir=r["out_dir"],
+                            error=(r.get("error") or "").strip().splitlines()[-1:] or None,
+                            issues=[i["check"] for i in v["issues"] if i["severity"] == "error"])}
+
+
+def critic_node(state: State) -> State:
+    rev = critique(state["result"]["renders"], state["prompt"], state.get("plan_text"))
+    return {"review": rev, "critic_rounds": state.get("critic_rounds", 0) + 1,
+            "history": _log(state, step="critic", attempt=state["attempt"], approved=rev["approved"],
+                            score=rev["score"], issues=rev["issues"], model=rev.get("model"),
+                            skipped=rev.get("skipped"))}
+
+
+# ---------- routing ----------
+
+def _can_retry(state: State) -> bool:
+    return state["attempt"] < state.get("max_code_attempts", 4)
+
+
+def after_validate(state: State) -> str:
+    if not (state["result"]["success"] and state["validation"]["ok"]):
+        return "write_code" if _can_retry(state) else END
+    if state.get("use_critic") and state.get("critic_rounds", 0) < state.get("max_critic_rounds", 2):
+        return "critic"
+    return END
+
+
+def after_critic(state: State) -> str:
+    if state["review"]["approved"] or not _can_retry(state):
+        return END
+    return "write_code"
+
+
+def build_graph(use_planner: bool):
+    g = StateGraph(State)
+    g.add_node("write_code", write_code)
+    g.add_node("execute", execute)
+    g.add_node("validate", validate)
+    g.add_node("critic", critic_node)
+    if use_planner:
+        g.add_node("plan", plan_node)
+        g.set_entry_point("plan")
+        g.add_edge("plan", "write_code")
+    else:
+        g.set_entry_point("write_code")
+    g.add_edge("write_code", "execute")
+    g.add_edge("execute", "validate")
+    g.add_conditional_edges("validate", after_validate,
+                            {"write_code": "write_code", "critic": "critic", END: END})
+    g.add_conditional_edges("critic", after_critic, {"write_code": "write_code", END: END})
+    return g.compile()
+
+
+def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, use_critic: bool = True,
+                 max_code_attempts: int = 4, max_critic_rounds: int = 2,
+                 initial_code: str | None = None, method: str | None = None) -> dict:
+    """Run the agent pipeline; returns the final attempt's execute result plus metadata."""
+    state: State = {"prompt": prompt, "model": model, "use_planner": use_planner,
+                    "use_critic": use_critic, "max_code_attempts": max_code_attempts,
+                    "max_critic_rounds": max_critic_rounds}
+    if initial_code:
+        state["code"] = initial_code
+    final = build_graph(use_planner).invoke(state, {"recursion_limit": 50})
+    result = dict(final["result"])
+    result.update({
+        "prompt": prompt, "model": model,
+        "method": method or ("full" if use_planner and use_critic else "coder"),
+        "plan": final.get("plan"), "validation": final["validation"], "review": final.get("review"),
+        "attempts": final["attempt"], "critic_rounds": final.get("critic_rounds", 0),
+        "llm_calls": final.get("llm_calls", 0), "history": final["history"],
+    })
+    with open(f"{result['out_dir']}/result.json", "w", encoding="utf-8") as f:
+        json.dump(result, f, indent=2)
+    return result
