@@ -100,7 +100,10 @@ def check_against_plan(parts: list[dict], plan: dict) -> list[dict]:
         size = [o["bbox_max"][i] - o["bbox_min"][i] for i in range(3)]
         center = [(o["bbox_max"][i] + o["bbox_min"][i]) / 2 for i in range(3)]
         want_size, want_loc = pp["dimensions"], pp["location"]
-        if any(abs(size[i] - want_size[i]) > max(0.02, 0.25 * want_size[i]) for i in range(3)):
+        # Compare sorted sizes: the plan may give a rotated part's size before rotation
+        # (e.g. a torus handle), so the axis order is not reliable.
+        got, want = sorted(size), sorted(want_size)
+        if any(abs(got[i] - want[i]) > max(0.02, 0.25 * want[i]) for i in range(3)):
             issues.append({"severity": "error", "check": "plan_size",
                            "message": f"'{o['name']}' is {[round(v, 3) for v in size]} m but the plan says "
                                       f"{want_size} m."})
