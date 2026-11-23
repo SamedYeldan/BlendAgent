@@ -46,7 +46,7 @@ PART_HEIGHTS = {
 LEG_KEYWORDS = ("leg",)
 
 
-def _boxes_touch(a, b, tol=CONTACT_TOL):
+def _boxes_touch(a, b, tol):
     return all(a["bbox_min"][i] - tol <= b["bbox_max"][i] and
                b["bbox_min"][i] - tol <= a["bbox_max"][i] for i in range(3))
 
@@ -68,7 +68,7 @@ def _overlap_volume(a, b):
     return v
 
 
-def _lookup(prompt: str | None):
+def lookup_category(prompt: str | None):
     if not prompt:
         return None, None
     text = prompt.lower()
@@ -138,6 +138,10 @@ def validate_scene(objects: list[dict], prompt: str | None = None, plan: dict | 
                 f"'{o['name']}' goes below the floor (lowest z = {o['bbox_min'][2]:.3f} m). "
                 "The object must rest on z = 0.")
 
+    # Contact tolerance scales with the object: 1 cm is a big gap for a 10 cm mug.
+    overall = max(max(o["bbox_max"][k] for o in parts) - min(o["bbox_min"][k] for o in parts) for k in range(3))
+    tol = min(CONTACT_TOL, 0.02 * overall)
+
     # 2. Floating parts: BFS from parts that touch the floor through touching parts.
     grounded = {i for i, o in enumerate(parts) if o["bbox_min"][2] <= GROUND_TOL}
     if not grounded:
@@ -150,7 +154,7 @@ def validate_scene(objects: list[dict], prompt: str | None = None, plan: dict | 
         while queue:
             i = queue.popleft()
             for j, o in enumerate(parts):
-                if j not in seen and _boxes_touch(parts[i], o):
+                if j not in seen and _boxes_touch(parts[i], o, tol):
                     seen.add(j)
                     queue.append(j)
         for j, o in enumerate(parts):
@@ -178,7 +182,7 @@ def validate_scene(objects: list[dict], prompt: str | None = None, plan: dict | 
     if max(size) > 50 or max(size) < 0.01:
         add("error", "scale", f"Overall size {size} m is unrealistic. Use metres.")
 
-    key, spec = _lookup(prompt)
+    key, spec = lookup_category(prompt)
     if spec:
         min_parts, (h_lo, h_hi) = spec
         if len(parts) < min_parts:

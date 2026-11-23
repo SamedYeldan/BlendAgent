@@ -36,6 +36,10 @@ def parse_args():
 def clear_scene():
     for obj in list(bpy.data.objects):
         bpy.data.objects.remove(obj, do_unlink=True)
+    # Also drop the default "Collection" so new objects land directly in the Scene Collection
+    # (LLM scripts often assume that, e.g. scene.collection.objects.unlink(obj)).
+    for coll in list(bpy.data.collections):
+        bpy.data.collections.remove(coll)
     for coll in (bpy.data.meshes, bpy.data.materials, bpy.data.cameras, bpy.data.lights):
         for block in list(coll):
             if block.users == 0:
@@ -111,11 +115,14 @@ def render_views(out_dir, bounds, resolution):
     size = Vector([b - a for a, b in zip(mn, mx)])
     dist = max(size) * 3 + 5
 
-    # view name -> (camera direction from center, which two axes are visible)
+    # view name -> (camera direction from center, camera rotation (euler), visible axes)
+    # Explicit rotations so every image has a fixed, documented orientation:
+    #   front: looking +Y, X right, Z up | side: looking -X, Y right, Z up | top: looking -Z, X right, Y up
+    h = math.pi / 2
     views = {
-        "front": (Vector((0, -1, 0)), (0, 2)),   # sees X and Z
-        "side": (Vector((1, 0, 0)), (1, 2)),     # sees Y and Z
-        "top": (Vector((0, 0, 1)), (0, 1)),      # sees X and Y
+        "front": (Vector((0, -1, 0)), (h, 0, 0), (0, 2)),
+        "side": (Vector((1, 0, 0)), (h, 0, h), (1, 2)),
+        "top": (Vector((0, 0, 1)), (0, 0, 0), (0, 1)),
     }
 
     cam_data = bpy.data.cameras.new("_ba_cam")
@@ -127,9 +134,9 @@ def render_views(out_dir, bounds, resolution):
     scene.camera = cam
 
     paths = {}
-    for name, (direction, axes) in views.items():
+    for name, (direction, rotation, axes) in views.items():
         cam.location = center + direction * dist
-        cam.rotation_euler = (-direction).to_track_quat("-Z", "Y").to_euler()
+        cam.rotation_euler = rotation
         visible = max(size[axes[0]], size[axes[1]], 0.01)
         cam_data.ortho_scale = visible * 1.2
         path = os.path.join(out_dir, f"render_{name}.png")

@@ -84,8 +84,9 @@ def critique(render_paths: dict, prompt: str, plan_text: str | None = None) -> d
                     if "PerDay" in msg or "per day" in msg.lower():
                         break   # daily quota gone: go to the next model
                     time.sleep(15)
-                else:   # 503 overloaded, 404, timeout, bad JSON: try the next model
-
+                elif ("503" in msg or "UNAVAILABLE" in msg) and attempt == 0:
+                    time.sleep(10)   # overloaded: one short retry, then the next model
+                else:   # 404, timeout, bad JSON, repeated overload: try the next model
                     break
     # Critic unavailable: do not block the pipeline, but say so.
     return {"approved": True, "score": 0, "issues": [], "model": None,

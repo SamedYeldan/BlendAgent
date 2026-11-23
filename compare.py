@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 from baseline import run_baseline
+from blendagent.agents.critic import critique
 from blendagent.agents.pipeline import run_pipeline
 from blendagent.llm import DEV_MODEL
 
@@ -21,19 +22,25 @@ METHODS = ["baseline", "coder", "full"]
 
 def run(method: str, prompt: str, model: str) -> dict:
     if method == "baseline":
-        return run_baseline(prompt, model)
-    if method == "coder":
-        return run_pipeline(prompt, model, use_planner=False, use_critic=False,
-                            max_code_attempts=3, method="coder")
-    return run_pipeline(prompt, model, use_planner=True, use_critic=True,
-                        max_code_attempts=4, max_critic_rounds=2, method="full")
+        r = run_baseline(prompt, model)
+    elif method == "coder":
+        r = run_pipeline(prompt, model, use_planner=False, use_critic=False,
+                         max_code_attempts=3, method="coder")
+    else:
+        r = run_pipeline(prompt, model, use_planner=True, use_critic=True,
+                         max_code_attempts=4, max_critic_rounds=2, method="full")
+    # Same visual judge for every method (measurement only, never fed back for baseline/coder).
+    # For "full" the critic already looked at the final attempt unless the loop ended on a geometry error.
+    if r.get("renders") and not (r.get("review") and r["review"].get("model")):
+        r["review"] = critique(r["renders"], prompt)
+    return r
 
 
 def row(r: dict) -> str:
     v = r["validation"]
     errors = ", ".join(i["check"] for i in v["issues"] if i["severity"] == "error") or "-"
     rev = r.get("review")
-    critic = "-" if not rev else (f"{'ok' if rev['approved'] else 'rejected'} {rev['score']}/10"
+    critic = "no render" if not rev else (f"{'ok' if rev['approved'] else 'rejected'} {rev['score']}/10"
                                   if rev.get("model") else "skipped")
     return (f"| {r['prompt']} | {r['method']} | {'yes' if r['success'] else 'no'} | "
             f"{'yes' if v['ok'] and r['success'] else 'no'} | {critic} | {r['llm_calls']} | "

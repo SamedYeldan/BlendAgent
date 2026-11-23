@@ -12,6 +12,7 @@ import json
 import re
 
 from blendagent.llm import DEV_MODEL, chat
+from blendagent.tools.validator import lookup_category
 
 PLANNER_PROMPT = """You are a 3D modeling planner. Break the requested object into simple parts
 that can be built from Blender primitives (cube, cylinder, sphere, cone, torus).
@@ -34,7 +35,8 @@ Return ONLY a JSON object, no text around it:
 A leg that holds up a seat or top ends at that part's bottom; it does not pass through it
 (a back rest is a separate part standing on the seat or attached to the back legs).
 Rules: unique CamelCase or Snake_Case names; "supported_by" is the name of the part it rests on,
-or "floor"; 3 to 25 parts; for repeated parts (legs, books) list each one separately."""
+or "floor" (a mug handle or a back rest is supported_by the part it is attached to, never the floor);
+2 to 25 parts; for repeated parts (legs, books) list each one separately."""
 
 
 def _extract_json(text: str) -> dict:
@@ -73,9 +75,20 @@ def _overlap(a, b):
     return v
 
 
-def check_plan(plan: dict) -> list[str]:
+def check_plan(plan: dict, prompt: str | None = None) -> list[str]:
     """Cheap consistency checks on the plan itself (before any code is written)."""
     problems = []
+    # Overall height must match what the validator expects for known objects,
+    # otherwise the Coder gets contradictory feedback later.
+    key, spec = lookup_category(prompt)
+    if spec and plan.get("parts"):
+        try:
+            top = max(p["location"][2] + p["dimensions"][2] / 2 for p in plan["parts"])
+            lo, hi = spec[1]
+            if not lo <= top <= hi:
+                problems.append(f"The plan is {top:.3f} m tall, but a real {key} is {lo}-{hi} m tall. Rescale it.")
+        except (KeyError, IndexError, TypeError):
+            pass
     parts = {p["name"]: p for p in plan.get("parts", [])}
     if not parts:
         return ["The plan has no parts."]
@@ -111,7 +124,7 @@ def check_plan(plan: dict) -> list[str]:
     return problems
 
 
-def make_plan(prompt: str, model: str = DEV_MODEL, max_attempts: int = 2) -> dict:
+def make_plan(prompt: str, model: str = DEV_MODEL, max_attempts: int = 3) -> dict:
     """Return {"plan": dict, "problems": [...], "llm_calls": n}."""
     messages = [{"role": "system", "content": PLANNER_PROMPT},
                 {"role": "user", "content": f"Plan: {prompt}"}]
@@ -121,7 +134,7 @@ def make_plan(prompt: str, model: str = DEV_MODEL, max_attempts: int = 2) -> dic
         calls += 1
         try:
             plan = _extract_json(reply)
-            problems = check_plan(plan)
+            problems = check_plan(plan, prompt)
         except (ValueError, json.JSONDecodeError, KeyError, TypeError) as e:
             problems = [f"Invalid JSON plan: {e}"]
         if not problems:

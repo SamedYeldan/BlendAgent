@@ -14,6 +14,8 @@ Rules:
 - Common pitfall: primitive_cube_add(size=2) makes a 2 m cube, and primitive_cube_add(size=1) a 1 m cube.
   To get an exact size, create the primitive and then set obj.dimensions = (x, y, z) instead of guessing scale.
 - A primitive's location is its CENTER: a part of height h standing on surface z0 has center z = z0 + h/2.
+- Default orientations: cylinder/cone axis is Z; primitive_torus_add lies flat in the XY plane (hole along Z).
+  A mug handle on the +X side must be vertical with its hole along Y: rotation_euler = (math.radians(90), 0, 0).
 - Compute every position from your own dimension variables. Do NOT read obj.bound_box or obj.dimensions
   to place things: bound_box is in LOCAL coordinates and values are stale until the scene updates.
 - Return only the code in a single ```python block, no explanation."""
