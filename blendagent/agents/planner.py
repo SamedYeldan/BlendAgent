@@ -167,10 +167,8 @@ def revise_plan(prompt: str, plan: dict, reviewer_issues: list[str], model: str 
                 {"role": "assistant", "content": json.dumps(plan)},
                 {"role": "user", "content": "A model was built exactly from this plan and a reviewer looked at "
                                             "renders of it. Fix the PLAN so these problems go away, keep what "
-                                            "was fine, and return the full JSON again:
-- "
-                                            + "
-- ".join(reviewer_issues)}]
+                                            "was fine, and return the full JSON again:\n- "
+                                            + "\n- ".join(reviewer_issues)}]
     reply = chat(messages, model=model, max_tokens=4000)
     try:
         new_plan = _extract_json(reply)
