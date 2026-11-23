@@ -29,19 +29,20 @@ def run(method: str, prompt: str, model: str) -> dict:
     else:
         r = run_pipeline(prompt, model, use_planner=True, use_critic=True,
                          max_code_attempts=4, max_critic_rounds=2, method="full")
-    # Same visual judge for every method (measurement only, never fed back for baseline/coder).
-    # For "full" the critic already looked at the final attempt unless the loop ended on a geometry error.
-    if r.get("renders") and not (r.get("review") and r["review"].get("model")):
-        r["review"] = critique(r["renders"], prompt)
+    # Neutral judge: the same critic call (no plan shown) on every method's final result.
+    # This is only a measurement; it is never fed back.
+    r["judge"] = critique(r["renders"], prompt) if r.get("renders") else None
     return r
 
 
 def row(r: dict) -> str:
     v = r["validation"]
-    errors = ", ".join(i["check"] for i in v["issues"] if i["severity"] == "error") or "-"
-    rev = r.get("review")
+    checks = [i["check"] for i in v["issues"] if i["severity"] == "error"]
+    errors = ", ".join(f"{c} x{checks.count(c)}" if checks.count(c) > 1 else c
+                       for c in dict.fromkeys(checks)) or "-"
+    rev = r.get("judge")
     critic = "no render" if not rev else (f"{'ok' if rev['approved'] else 'rejected'} {rev['score']}/10"
-                                  if rev.get("model") else "skipped")
+                                          if rev.get("model") else "unavailable")
     return (f"| {r['prompt']} | {r['method']} | {'yes' if r['success'] else 'no'} | "
             f"{'yes' if v['ok'] and r['success'] else 'no'} | {critic} | {r['llm_calls']} | "
             f"{errors} | {Path(r['out_dir']).name} |")
@@ -63,7 +64,7 @@ def main():
             for h in r.get("history", []):
                 print("    ", {k: v for k, v in h.items() if k != "out_dir"}, flush=True)
 
-    lines = ["| prompt | method | runs | valid geometry | critic | Groq calls | remaining errors | output |",
+    lines = ["| prompt | method | runs | valid geometry | judge (Gemini) | Groq calls | remaining errors | output |",
              "|---|---|---|---|---|---|---|---|"] + [row(r) for r in results]
     out = Path("outputs") / f"compare_{datetime.now():%Y%m%d_%H%M%S}"
     out.mkdir(parents=True, exist_ok=True)

@@ -153,3 +153,28 @@ def plan_to_text(plan: dict) -> str:
         lines.append(f"{p['name']} | {p.get('primitive', 'cube')} | {p['dimensions']} | {p['location']} | "
                      f"{p.get('supported_by', 'floor')} | {p.get('notes', '')}")
     return "\n".join(lines)
+
+
+def revise_plan(prompt: str, plan: dict, reviewer_issues: list[str], model: str = DEV_MODEL) -> dict:
+    """Fix the plan after the visual critic rejected a model built from it.
+
+    Without this, the Coder is stuck between the critic ("move the shelf") and the
+    validator ("you must match the plan").
+    Returns {"plan": dict, "problems": [...], "llm_calls": n}.
+    """
+    messages = [{"role": "system", "content": PLANNER_PROMPT},
+                {"role": "user", "content": f"Plan: {prompt}"},
+                {"role": "assistant", "content": json.dumps(plan)},
+                {"role": "user", "content": "A model was built exactly from this plan and a reviewer looked at "
+                                            "renders of it. Fix the PLAN so these problems go away, keep what "
+                                            "was fine, and return the full JSON again:
+- "
+                                            + "
+- ".join(reviewer_issues)}]
+    reply = chat(messages, model=model, max_tokens=4000)
+    try:
+        new_plan = _extract_json(reply)
+        problems = check_plan(new_plan, prompt)
+    except (ValueError, json.JSONDecodeError, KeyError, TypeError) as e:
+        return {"plan": plan, "problems": [f"Invalid revised plan: {e}"], "llm_calls": 1}
+    return {"plan": new_plan, "problems": problems, "llm_calls": 1}

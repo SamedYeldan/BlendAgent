@@ -21,7 +21,9 @@ DEFAULT_MODELS = ["gemini-3.5-flash", "gemini-3.5-flash-lite"]
 
 CRITIC_PROMPT = """You are a strict 3D modeling reviewer. The user asked for: "{prompt}".
 You see three orthographic Blender renders of the result: FRONT (from the front, X to the right,
-Z up), SIDE (from the right side, Y to the right = towards the back, Z up) and TOP (looking down, X right, Y up).
+Z up), SIDE (from the right side, Y to the right = towards the back, Z up), TOP (looking down, X right, Y up)
+and ISO (3/4 view from front-right-above). Orthographic views hide parts behind other parts
+(e.g. back legs behind front legs): use the ISO view before saying something is missing.
 {plan_text}
 Judge ONLY the shape/structure (there are no materials or colours, ignore grey look and simple primitives).
 Check: is it recognisable as the requested object, are proportions realistic, do parts connect
@@ -49,7 +51,7 @@ def _models():
 def critique(render_paths: dict, prompt: str, plan_text: str | None = None) -> dict:
     """Return {"approved": bool, "score": int, "issues": [str], "model": str}.
 
-    render_paths: {"front": png, "side": png, "top": png} as returned by execute_script.
+    render_paths: {"front", "side", "top", "iso": png path} as returned by execute_script.
     """
     from google.genai import types
 
@@ -58,7 +60,7 @@ def critique(render_paths: dict, prompt: str, plan_text: str | None = None) -> d
         prompt=prompt,
         plan_text=f"The intended part plan was:\n{plan_text}\n" if plan_text else "")
     contents = [text]
-    for view in ("front", "side", "top"):
+    for view in ("front", "side", "top", "iso"):
         if view in render_paths:
             with open(render_paths[view], "rb") as f:
                 contents += [f"{view.upper()} view:", types.Part.from_bytes(data=f.read(), mime_type="image/png")]

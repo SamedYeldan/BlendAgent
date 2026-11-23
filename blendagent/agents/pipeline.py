@@ -2,8 +2,10 @@
 
     plan -> write_code -> execute -> validate --ok--> critic --approved--> END
               ^                         |                |
-              +------ crash/geometry ---+                |
-              +------------- visual issues --------------+
+              +------ crash/geometry ---+                | rejected
+              +------------------ replan <---------------+
+    (replan: the Planner fixes the part plan using the critic's issues; without a
+     planner the critic's issues go straight to write_code)
 
 Switches make the same graph serve as all benchmark variants:
     use_planner=False, use_critic=False  -> "coder" (self-correcting coder only)
@@ -19,7 +21,7 @@ from typing import TypedDict
 from langgraph.graph import END, StateGraph
 
 from blendagent.agents.critic import critique
-from blendagent.agents.planner import make_plan, plan_to_text
+from blendagent.agents.planner import make_plan, plan_to_text, revise_plan
 from blendagent.codegen import SYSTEM_PROMPT, extract_code
 from blendagent.llm import DEV_MODEL, chat
 from blendagent.tools.executor import execute_script
@@ -127,6 +129,15 @@ def critic_node(state: State) -> State:
                             skipped=rev.get("skipped"))}
 
 
+def replan_node(state: State) -> State:
+    issues = state["review"]["issues"]
+    out = revise_plan(state["prompt"], state["plan"], issues, model=state.get("model", DEV_MODEL))
+    plan = out["plan"] if out["plan"] and out["plan"].get("parts") else state["plan"]
+    return {"plan": plan, "plan_text": plan_to_text(plan),
+            "llm_calls": state.get("llm_calls", 0) + out["llm_calls"],
+            "history": _log(state, step="replan", parts=len(plan["parts"]), plan_problems=out["problems"])}
+
+
 # ---------- routing ----------
 
 def _can_retry(state: State) -> bool:
@@ -144,7 +155,7 @@ def after_validate(state: State) -> str:
 def after_critic(state: State) -> str:
     if state["review"]["approved"] or not _can_retry(state):
         return END
-    return "write_code"
+    return "replan" if state.get("plan") else "write_code"
 
 
 def build_graph(use_planner: bool):
@@ -157,13 +168,18 @@ def build_graph(use_planner: bool):
         g.add_node("plan", plan_node)
         g.set_entry_point("plan")
         g.add_edge("plan", "write_code")
+        g.add_node("replan", replan_node)
+        g.add_edge("replan", "write_code")
     else:
         g.set_entry_point("write_code")
     g.add_edge("write_code", "execute")
     g.add_edge("execute", "validate")
     g.add_conditional_edges("validate", after_validate,
                             {"write_code": "write_code", "critic": "critic", END: END})
-    g.add_conditional_edges("critic", after_critic, {"write_code": "write_code", END: END})
+    routes = {"write_code": "write_code", END: END}
+    if use_planner:
+        routes["replan"] = "replan"
+    g.add_conditional_edges("critic", after_critic, routes)
     return g.compile()
 
 

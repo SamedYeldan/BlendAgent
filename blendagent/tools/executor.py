@@ -43,7 +43,7 @@ def execute_script(
       objects     – list of {name, type, location, dimensions, bbox_min, bbox_max, ...}
       scene_bounds– overall bbox of all geometry, or None
       blend_path  – saved .blend file
-      renders     – {"front": png, "side": png, "top": png}
+      renders     – {"front", "side", "top": orthographic png, "iso": 3/4 view png}
       out_dir     – folder holding all files for this run
       seconds     – wall-clock time
     """

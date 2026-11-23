@@ -123,6 +123,8 @@ def render_views(out_dir, bounds, resolution):
         "front": (Vector((0, -1, 0)), (h, 0, 0), (0, 2)),
         "side": (Vector((1, 0, 0)), (h, 0, h), (1, 2)),
         "top": (Vector((0, 0, 1)), (0, 0, 0), (0, 1)),
+        # 3/4 view from front-right-above: the only view where hidden parts (e.g. back legs) show up.
+        "iso": (Vector((1, -1, 0.8)).normalized(), None, None),
     }
 
     cam_data = bpy.data.cameras.new("_ba_cam")
@@ -136,9 +138,12 @@ def render_views(out_dir, bounds, resolution):
     paths = {}
     for name, (direction, rotation, axes) in views.items():
         cam.location = center + direction * dist
-        cam.rotation_euler = rotation
-        visible = max(size[axes[0]], size[axes[1]], 0.01)
-        cam_data.ortho_scale = visible * 1.2
+        if rotation is None:
+            cam.rotation_euler = (-direction).to_track_quat("-Z", "Y").to_euler()
+            cam_data.ortho_scale = max(size.length, 0.01) * 1.05
+        else:
+            cam.rotation_euler = rotation
+            cam_data.ortho_scale = max(size[axes[0]], size[axes[1]], 0.01) * 1.2
         path = os.path.join(out_dir, f"render_{name}.png")
         scene.render.filepath = path
         bpy.ops.render.render(write_still=True)
