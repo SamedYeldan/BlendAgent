@@ -1,0 +1,178 @@
+"""Runs INSIDE Blender (blender -b --python blender_side.py -- <args>).
+
+Steps:
+1. Empty the scene.
+2. Execute the user's bpy script, capturing any error.
+3. Collect a JSON summary of every object (name, location, dimensions, world bbox).
+4. Save the .blend file.
+5. Render front / side / top views with Workbench.
+6. Write everything to result.json, which executor.py reads back.
+
+This file only uses the Python standard library + bpy, because it runs
+inside Blender's bundled Python, not in our venv.
+"""
+
+import argparse
+import json
+import math
+import os
+import sys
+import traceback
+
+import bpy
+from mathutils import Vector
+
+
+def parse_args():
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    p = argparse.ArgumentParser()
+    p.add_argument("--script", required=True, help="Path to the user bpy script")
+    p.add_argument("--out", required=True, help="Output folder for this run")
+    p.add_argument("--resolution", type=int, default=512)
+    p.add_argument("--no-render", action="store_true")
+    return p.parse_args(argv)
+
+
+def clear_scene():
+    for obj in list(bpy.data.objects):
+        bpy.data.objects.remove(obj, do_unlink=True)
+    for coll in (bpy.data.meshes, bpy.data.materials, bpy.data.cameras, bpy.data.lights):
+        for block in list(coll):
+            if block.users == 0:
+                coll.remove(block)
+
+
+def world_bbox(obj):
+    corners = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
+    mn = [min(c[i] for c in corners) for i in range(3)]
+    mx = [max(c[i] for c in corners) for i in range(3)]
+    return mn, mx
+
+
+def r(v, n=4):
+    return [round(float(x), n) for x in v]
+
+
+def scene_summary():
+    objects = []
+    for obj in bpy.context.scene.objects:
+        item = {
+            "name": obj.name,
+            "type": obj.type,
+            "location": r(obj.location),
+            "rotation_euler": r(obj.rotation_euler),
+            "dimensions": r(obj.dimensions),
+            "parent": obj.parent.name if obj.parent else None,
+        }
+        if obj.type in {"MESH", "CURVE", "SURFACE", "META", "FONT"}:
+            mn, mx = world_bbox(obj)
+            item["bbox_min"] = r(mn)
+            item["bbox_max"] = r(mx)
+        if obj.type == "MESH":
+            item["vertices"] = len(obj.data.vertices)
+            item["faces"] = len(obj.data.polygons)
+            item["materials"] = [m.name for m in obj.data.materials if m]
+        objects.append(item)
+    return objects
+
+
+def scene_bounds(objects):
+    boxes = [(o["bbox_min"], o["bbox_max"]) for o in objects if "bbox_min" in o]
+    if not boxes:
+        return None
+    mn = [min(b[0][i] for b in boxes) for i in range(3)]
+    mx = [max(b[1][i] for b in boxes) for i in range(3)]
+    return mn, mx
+
+
+def setup_render(resolution):
+    scene = bpy.context.scene
+    scene.render.engine = "BLENDER_WORKBENCH"
+    scene.render.resolution_x = resolution
+    scene.render.resolution_y = resolution
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+    shading = scene.display.shading
+    shading.light = "STUDIO"
+    shading.color_type = "MATERIAL"
+    shading.show_shadows = True
+    shading.show_cavity = True
+    shading.show_object_outline = True
+    if scene.world is None:
+        scene.world = bpy.data.worlds.new("World")
+
+
+def render_views(out_dir, bounds, resolution):
+    """Orthographic cameras looking from front (-Y), side (+X) and top (+Z)."""
+    setup_render(resolution)
+    scene = bpy.context.scene
+    mn, mx = bounds
+    center = Vector([(a + b) / 2 for a, b in zip(mn, mx)])
+    size = Vector([b - a for a, b in zip(mn, mx)])
+    dist = max(size) * 3 + 5
+
+    # view name -> (camera direction from center, which two axes are visible)
+    views = {
+        "front": (Vector((0, -1, 0)), (0, 2)),   # sees X and Z
+        "side": (Vector((1, 0, 0)), (1, 2)),     # sees Y and Z
+        "top": (Vector((0, 0, 1)), (0, 1)),      # sees X and Y
+    }
+
+    cam_data = bpy.data.cameras.new("_ba_cam")
+    cam_data.type = "ORTHO"
+    cam_data.clip_start = 0.01
+    cam_data.clip_end = dist * 4
+    cam = bpy.data.objects.new("_ba_cam", cam_data)
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+
+    paths = {}
+    for name, (direction, axes) in views.items():
+        cam.location = center + direction * dist
+        cam.rotation_euler = (-direction).to_track_quat("-Z", "Y").to_euler()
+        visible = max(size[axes[0]], size[axes[1]], 0.01)
+        cam_data.ortho_scale = visible * 1.2
+        path = os.path.join(out_dir, f"render_{name}.png")
+        scene.render.filepath = path
+        bpy.ops.render.render(write_still=True)
+        paths[name] = path
+
+    bpy.data.objects.remove(cam, do_unlink=True)
+    bpy.data.cameras.remove(cam_data)
+    return paths
+
+
+def main():
+    args = parse_args()
+    os.makedirs(args.out, exist_ok=True)
+    result = {"success": False, "error": None, "objects": [], "blend_path": None, "renders": {}}
+
+    clear_scene()
+
+    with open(args.script, "r", encoding="utf-8") as f:
+        code = f.read()
+    try:
+        exec(compile(code, "generated_script.py", "exec"), {"__name__": "__main__", "bpy": bpy})
+        result["success"] = True
+    except Exception:
+        result["error"] = traceback.format_exc(limit=5)
+
+    try:
+        result["objects"] = scene_summary()
+        bounds = scene_bounds(result["objects"])
+        result["scene_bounds"] = {"min": r(bounds[0]), "max": r(bounds[1])} if bounds else None
+
+        blend_path = os.path.join(args.out, "scene.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=blend_path)
+        result["blend_path"] = blend_path
+
+        if not args.no_render and bounds:
+            result["renders"] = render_views(args.out, bounds, args.resolution)
+    except Exception:
+        result["post_error"] = traceback.format_exc(limit=5)
+
+    with open(os.path.join(args.out, "result.json"), "w", encoding="utf-8") as f:
+        json.dump(result, f, indent=2)
+
+
+main()
