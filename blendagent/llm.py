@@ -31,7 +31,7 @@ def get_client() -> Groq:
 
 
 def chat(messages: list[dict], model: str = DEV_MODEL, temperature: float = 0.2,
-         max_tokens: int = 4096) -> str:
+         max_tokens: int = 8192) -> str:
     """Send chat messages, return the assistant's text."""
     resp = get_client().chat.completions.create(
         model=model, messages=messages, temperature=temperature, max_tokens=max_tokens,

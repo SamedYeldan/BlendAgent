@@ -158,6 +158,9 @@ def main():
         result["error"] = traceback.format_exc(limit=5)
 
     try:
+        # Scripts often set location/scale without a depsgraph update; without this,
+        # matrix_world (and so bbox/dimensions) of the last-edited object is stale.
+        bpy.context.view_layer.update()
         result["objects"] = scene_summary()
         bounds = scene_bounds(result["objects"])
         result["scene_bounds"] = {"min": r(bounds[0]), "max": r(bounds[1])} if bounds else None

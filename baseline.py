@@ -25,7 +25,8 @@ Rules:
 
 
 def extract_code(text: str) -> str:
-    m = re.search(r"```(?:python)?\s*\n(.*?)```", text, re.DOTALL)
+    # Closing fence is optional: a long reply can be cut off before it.
+    m = re.search(r"```(?:python)?[ \t]*\n(.*?)(?:```|\Z)", text, re.DOTALL)
     return (m.group(1) if m else text).strip()
 
 
