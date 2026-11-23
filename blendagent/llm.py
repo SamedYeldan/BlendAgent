@@ -3,14 +3,22 @@
 Model names:
   dev   -> openai/gpt-oss-20b   (fast, cheap, used while developing)
   final -> openai/gpt-oss-120b  (used for the final benchmark)
+
+Free-tier notes (learned the hard way):
+  - Groq counts input + max_tokens against the tokens-per-minute limit
+    (8000 TPM for gpt-oss-20b), so max_tokens must stay well below that.
+  - gpt-oss is a reasoning model: hidden reasoning tokens share max_tokens with
+    the answer. With high effort the answer can come back empty or cut off, so we
+    use reasoning_effort="low".
 """
 
 from __future__ import annotations
 
 import os
+import time
 
 from dotenv import load_dotenv
-from groq import Groq
+from groq import Groq, RateLimitError
 
 load_dotenv()
 
@@ -26,14 +34,24 @@ def get_client() -> Groq:
         key = os.environ.get("GROQ_API_KEY")
         if not key or key.startswith("your_"):
             raise RuntimeError("GROQ_API_KEY missing. Put it in the .env file (see .env.example).")
-        _client = Groq(api_key=key)
+        _client = Groq(api_key=key, max_retries=0)
     return _client
 
 
 def chat(messages: list[dict], model: str = DEV_MODEL, temperature: float = 0.2,
-         max_tokens: int = 8192) -> str:
-    """Send chat messages, return the assistant's text."""
-    resp = get_client().chat.completions.create(
-        model=model, messages=messages, temperature=temperature, max_tokens=max_tokens,
-    )
-    return resp.choices[0].message.content or ""
+         max_tokens: int = 5000, reasoning_effort: str = "low", retries: int = 4) -> str:
+    """Send chat messages, return the assistant's text. Waits and retries on rate limits."""
+    for attempt in range(retries + 1):
+        try:
+            resp = get_client().chat.completions.create(
+                model=model, messages=messages, temperature=temperature,
+                max_tokens=max_tokens, reasoning_effort=reasoning_effort,
+            )
+            return resp.choices[0].message.content or ""
+        except RateLimitError as e:
+            if attempt == retries:
+                raise
+            wait = float(e.response.headers.get("retry-after", 20)) + 1
+            print(f"  (Groq rate limit, waiting {wait:.0f}s)", flush=True)
+            time.sleep(wait)
+    return ""
