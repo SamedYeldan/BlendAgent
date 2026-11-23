@@ -10,11 +10,34 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 
 from dotenv import load_dotenv
 
 load_dotenv()
+
+CALL_TIMEOUT_S = 60   # hard wall-clock limit per Gemini call (the SDK timeout alone did not stop a hang)
+
+
+def _call_with_timeout(fn, timeout, **kwargs):
+    """Run fn in a daemon thread so a hung network call can never block the pipeline."""
+    box = {}
+
+    def target():
+        try:
+            box["value"] = fn(**kwargs)
+        except Exception as e:  # noqa: BLE001 - re-raised in the caller's thread
+            box["error"] = e
+
+    t = threading.Thread(target=target, daemon=True)
+    t.start()
+    t.join(timeout)
+    if t.is_alive():
+        raise TimeoutError(f"Gemini call took longer than {timeout}s")
+    if "error" in box:
+        raise box["error"]
+    return box["value"]
 
 # Tried in order; on quota / availability errors we fall back to the next one.
 DEFAULT_MODELS = ["gemini-3.5-flash", "gemini-3.5-flash-lite"]
@@ -69,8 +92,8 @@ def critique(render_paths: dict, prompt: str, plan_text: str | None = None) -> d
     for model in _models():
         for attempt in range(2):
             try:
-                resp = client.models.generate_content(
-                    model=model, contents=contents,
+                resp = _call_with_timeout(
+                    client.models.generate_content, CALL_TIMEOUT_S, model=model, contents=contents,
                     config=types.GenerateContentConfig(temperature=0.1,
                                                        response_mime_type="application/json"))
                 m = re.search(r"\{.*\}", resp.text or "", re.DOTALL)
