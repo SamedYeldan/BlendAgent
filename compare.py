@@ -17,18 +17,18 @@ from blendagent.agents.critic import critique
 from blendagent.agents.pipeline import run_pipeline
 from blendagent.llm import DEV_MODEL
 
-METHODS = ["baseline", "coder", "full"]
+METHODS = ["baseline", "coder", "full_norag", "full"]
 
 
 def run(method: str, prompt: str, model: str) -> dict:
     if method == "baseline":
         r = run_baseline(prompt, model)
     elif method == "coder":
-        r = run_pipeline(prompt, model, use_planner=False, use_critic=False,
+        r = run_pipeline(prompt, model, use_planner=False, use_critic=False, use_rag=False,
                          max_code_attempts=3, method="coder")
-    else:
-        r = run_pipeline(prompt, model, use_planner=True, use_critic=True,
-                         max_code_attempts=4, max_critic_rounds=2, method="full")
+    else:   # "full" = planner + coder + validator + critic + RAG; "full_norag" = same without RAG
+        r = run_pipeline(prompt, model, use_planner=True, use_critic=True, use_rag=(method == "full"),
+                         max_code_attempts=4, max_critic_rounds=2, method=method)
     # Neutral judge: the same critic call (no plan shown) on every method's final result.
     # This is only a measurement; it is never fed back.
     r["judge"] = critique(r["renders"], prompt) if r.get("renders") else None
@@ -53,6 +53,7 @@ def main():
     ap.add_argument("prompts", nargs="+")
     ap.add_argument("--model", default=DEV_MODEL)
     ap.add_argument("--methods", nargs="+", choices=METHODS, default=METHODS)
+
     args = ap.parse_args()
 
     results = []

@@ -24,6 +24,7 @@ from blendagent.agents.critic import critique
 from blendagent.agents.planner import make_plan, plan_to_text, revise_plan
 from blendagent.codegen import SYSTEM_PROMPT, extract_code
 from blendagent.llm import DEV_MODEL, chat
+from blendagent.rag.store import retrieve
 from blendagent.tools.executor import execute_script
 from blendagent.tools.validator import format_issues, validate_scene
 
@@ -33,6 +34,8 @@ class State(TypedDict, total=False):
     model: str
     use_planner: bool
     use_critic: bool
+    use_rag: bool
+    examples: list[dict]
     max_code_attempts: int
     max_critic_rounds: int
     plan: dict | None
@@ -82,10 +85,28 @@ def _log(state: State, **entry) -> list[dict]:
     return state.get("history", []) + [entry]
 
 
+def _examples_text(examples: list[dict], full_code: bool) -> str:
+    """Top example with full code (if wanted), the rest as short notes, to keep tokens low."""
+    parts = []
+    for i, ex in enumerate(examples):
+        if full_code and i == 0:
+            parts.append(f"### Example: {ex['title']}\n```python\n{ex['code']}\n```")
+        else:
+            parts.append(f"### Tip: {ex['title']}\n{ex['notes']}")
+    return "\n\n".join(parts)
+
+
 # ---------- nodes ----------
 
+def retrieve_node(state: State) -> State:
+    examples = retrieve(state["prompt"], k=2)
+    return {"examples": examples,
+            "history": _log(state, step="retrieve", hits=[(e["id"], e["distance"]) for e in examples])}
+
+
 def plan_node(state: State) -> State:
-    out = make_plan(state["prompt"], model=state.get("model", DEV_MODEL))
+    hints = _examples_text(state.get("examples") or [], full_code=False) or None
+    out = make_plan(state["prompt"], model=state.get("model", DEV_MODEL), hints=hints)
     plan = out["plan"] if out["plan"] and out["plan"].get("parts") else None
     return {"plan": plan, "plan_text": plan_to_text(plan) if plan else None,
             "llm_calls": state.get("llm_calls", 0) + out["llm_calls"],
@@ -100,6 +121,10 @@ def write_code(state: State) -> State:
     if state.get("plan_text"):
         request += ("\n\nFollow this part plan exactly. Create one object per part, named exactly as in "
                     "the plan, with these dimensions and center locations:\n" + state["plan_text"])
+    if state.get("examples"):
+        request += ("\n\nReference material from a library of TESTED Blender scripts. Reuse the techniques "
+                    "(helpers, rotations, boolean cavity, placement maths) but build what is asked:\n\n"
+                    + _examples_text(state["examples"], full_code=not state.get("code")))
     messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": request}]
     if state.get("code"):
         # Keep context short: only the last attempt + its feedback, not the whole history.
@@ -161,20 +186,24 @@ def after_critic(state: State) -> str:
     return "replan" if state.get("plan") else "write_code"
 
 
-def build_graph(use_planner: bool):
+def build_graph(use_planner: bool, use_rag: bool = False):
     g = StateGraph(State)
     g.add_node("write_code", write_code)
     g.add_node("execute", execute)
     g.add_node("validate", validate)
     g.add_node("critic", critic_node)
+    first = "plan" if use_planner else "write_code"
+    if use_rag:
+        g.add_node("retrieve", retrieve_node)
+        g.set_entry_point("retrieve")
+        g.add_edge("retrieve", first)
+    else:
+        g.set_entry_point(first)
     if use_planner:
         g.add_node("plan", plan_node)
-        g.set_entry_point("plan")
         g.add_edge("plan", "write_code")
         g.add_node("replan", replan_node)
         g.add_edge("replan", "write_code")
-    else:
-        g.set_entry_point("write_code")
     g.add_edge("write_code", "execute")
     g.add_edge("execute", "validate")
     g.add_conditional_edges("validate", after_validate,
@@ -187,20 +216,22 @@ def build_graph(use_planner: bool):
 
 
 def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, use_critic: bool = True,
+                 use_rag: bool = True,
                  max_code_attempts: int = 4, max_critic_rounds: int = 2,
                  initial_code: str | None = None, method: str | None = None) -> dict:
     """Run the agent pipeline; returns the final attempt's execute result plus metadata."""
     state: State = {"prompt": prompt, "model": model, "use_planner": use_planner,
-                    "use_critic": use_critic, "max_code_attempts": max_code_attempts,
+                    "use_critic": use_critic, "use_rag": use_rag, "max_code_attempts": max_code_attempts,
                     "max_critic_rounds": max_critic_rounds}
     if initial_code:
         state["code"] = initial_code
-    final = build_graph(use_planner).invoke(state, {"recursion_limit": 50})
+    final = build_graph(use_planner, use_rag).invoke(state, {"recursion_limit": 50})
     result = dict(final["result"])
     result.update({
         "prompt": prompt, "model": model,
         "method": method or ("full" if use_planner and use_critic else "coder"),
-        "plan": final.get("plan"), "validation": final["validation"], "review": final.get("review"),
+        "plan": final.get("plan"), "examples": [e["id"] for e in final.get("examples") or []],
+        "validation": final["validation"], "review": final.get("review"),
         "attempts": final["attempt"], "critic_rounds": final.get("critic_rounds", 0),
         "llm_calls": final.get("llm_calls", 0), "history": final["history"],
     })

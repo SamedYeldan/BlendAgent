@@ -124,10 +124,17 @@ def check_plan(plan: dict, prompt: str | None = None) -> list[str]:
     return problems
 
 
-def make_plan(prompt: str, model: str = DEV_MODEL, max_attempts: int = 3) -> dict:
-    """Return {"plan": dict, "problems": [...], "llm_calls": n}."""
+def make_plan(prompt: str, model: str = DEV_MODEL, max_attempts: int = 3,
+              hints: str | None = None) -> dict:
+    """Return {"plan": dict, "problems": [...], "llm_calls": n}.
+
+    hints: optional design notes from the RAG library (how similar objects are built).
+    """
+    user = f"Plan: {prompt}"
+    if hints:
+        user += "\n\nDesign notes from tested models of similar objects:\n" + hints
     messages = [{"role": "system", "content": PLANNER_PROMPT},
-                {"role": "user", "content": f"Plan: {prompt}"}]
+                {"role": "user", "content": user}]
     plan, problems, calls = None, ["not planned yet"], 0
     for _ in range(max_attempts):
         reply = chat(messages, model=model, max_tokens=4000)

@@ -224,3 +224,6 @@ __marimo__/
 
 # BlendAgent run outputs (renders, .blend files)
 outputs/
+
+# Local ChromaDB index (rebuilt from knowledge/)
+.chroma/

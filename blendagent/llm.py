@@ -25,6 +25,8 @@ load_dotenv()
 DEV_MODEL = "openai/gpt-oss-20b"
 FINAL_MODEL = "openai/gpt-oss-120b"
 
+TPM_LIMIT = int(os.environ.get("GROQ_TPM_LIMIT", 7800))
+
 _client: Groq | None = None
 
 
@@ -41,6 +43,10 @@ def get_client() -> Groq:
 def chat(messages: list[dict], model: str = DEV_MODEL, temperature: float = 0.2,
          max_tokens: int = 5000, reasoning_effort: str = "low", retries: int = 4) -> str:
     """Send chat messages, return the assistant's text. Waits and retries on rate limits."""
+    # Free tier counts input + max_tokens against 8000 TPM: shrink the answer budget for long prompts
+    # (rough estimate: 4 characters per token).
+    est_input = sum(len(m["content"]) for m in messages) // 4 + 50
+    max_tokens = max(1500, min(max_tokens, TPM_LIMIT - est_input))
     for attempt in range(retries + 1):
         try:
             resp = get_client().chat.completions.create(
