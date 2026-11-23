@@ -1,34 +1,63 @@
-"""TITLE: Coffee mug with hollow body and vertical handle
-TAGS: mug, cup, handle, torus, hollow, boolean, cavity, rotation
-NOTES: Torus lies flat in XY by default; rotate 90 deg around X so the ring stands up in the XZ plane
-(hole along Y) and place it on the +X side so it overlaps the wall slightly. Scale the handle in Z to
-make it taller than wide. The cavity is a boolean DIFFERENCE with a slightly smaller cylinder that
-starts above the floor (keeps a bottom) and pokes out of the top (opens the mug).
+"""TITLE: Smooth coffee mug made by lathe (screw modifier) with a curved tube handle
+TAGS: mug, cup, handle, lathe, screw, revolve, profile, curve, bevel, subdivision, smooth, hollow
+NOTES: Round objects (mugs, vases, bottles, glasses, bowls) are best made by drawing the half
+profile (outline from the centre axis outwards) as vertices in the XZ plane and revolving it 360 deg
+around Z with a SCREW modifier; the profile includes the wall thickness so the mug is hollow.
+The handle is a bezier CURVE in the XZ plane with bevel_depth (a round tube), converted to a mesh.
+Subdivision surface + shade_smooth give a smooth look. Apply modifiers so the scene JSON is correct.
 """
 import bpy
 import math
 
-H, R, WALL, BOTTOM = 0.10, 0.04, 0.005, 0.006
+H, R, WALL, BOTTOM = 0.10, 0.04, 0.005, 0.008
 
-bpy.ops.mesh.primitive_cylinder_add(vertices=48, radius=R, depth=H, location=(0, 0, H / 2))
-body = bpy.context.active_object
-body.name = "Mug_Body"
 
-cut_depth = H - BOTTOM + 0.01
-bpy.ops.mesh.primitive_cylinder_add(vertices=48, radius=R - WALL, depth=cut_depth,
-                                    location=(0, 0, BOTTOM + cut_depth / 2))
-cutter = bpy.context.active_object
-mod = body.modifiers.new("Cavity", "BOOLEAN")
-mod.operation = "DIFFERENCE"
-mod.object = cutter
+def apply_all(obj):
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    for m in list(obj.modifiers):
+        bpy.ops.object.modifier_apply(modifier=m.name)
+    obj.select_set(False)
+
+
+# Half profile (x = distance from axis, z = height), going outside-up then inside-down.
+profile = [(0.0, 0.0), (R - 0.004, 0.0), (R, 0.004), (R, H), (R - WALL, H),
+           (R - WALL, BOTTOM), (0.0, BOTTOM)]
+verts = [(x, 0.0, z) for x, z in profile]
+edges = [(i, i + 1) for i in range(len(verts) - 1)]
+mesh = bpy.data.meshes.new("Mug_Body")
+mesh.from_pydata(verts, edges, [])
+body = bpy.data.objects.new("Mug_Body", mesh)
+bpy.context.scene.collection.objects.link(body)
+
+screw = body.modifiers.new("Lathe", "SCREW")
+screw.axis = "Z"
+screw.angle = math.radians(360)
+screw.steps = 64
+screw.render_steps = 64
+screw.use_merge_vertices = True
+screw.use_normal_calculate = True
+sub = body.modifiers.new("Smooth", "SUBSURF")
+sub.levels = 1
+apply_all(body)
 bpy.context.view_layer.objects.active = body
-bpy.ops.object.modifier_apply(modifier=mod.name)
-bpy.data.objects.remove(cutter, do_unlink=True)
+bpy.ops.object.shade_smooth()
 
-MAJOR, MINOR = 0.025, 0.006
-bpy.ops.mesh.primitive_torus_add(major_radius=MAJOR, minor_radius=MINOR,
-                                 location=(R + MAJOR * 0.55, 0, H * 0.55),
-                                 rotation=(math.radians(90), 0, 0))
-handle = bpy.context.active_object
-handle.name = "Mug_Handle"
-handle.scale = (1.0, 1.3, 1.0)   # local Y points up (world Z) after the X rotation: taller loop
+# Handle: a C-shaped bezier curve on the +X side, in the XZ plane, made into a round tube.
+curve = bpy.data.curves.new("Mug_Handle", "CURVE")
+curve.dimensions = "3D"
+curve.bevel_depth = 0.006          # tube radius
+curve.bevel_resolution = 6
+spline = curve.splines.new("BEZIER")
+pts = [(R - 0.002, 0.0, H * 0.82), (R + 0.032, 0.0, H * 0.55), (R - 0.002, 0.0, H * 0.22)]
+spline.bezier_points.add(len(pts) - 1)
+for bp, co in zip(spline.bezier_points, pts):
+    bp.co = co
+    bp.handle_left_type = bp.handle_right_type = "AUTO"
+handle = bpy.data.objects.new("Mug_Handle", curve)
+bpy.context.scene.collection.objects.link(handle)
+bpy.context.view_layer.objects.active = handle
+handle.select_set(True)
+bpy.ops.object.convert(target="MESH")
+bpy.ops.object.shade_smooth()
+handle.select_set(False)

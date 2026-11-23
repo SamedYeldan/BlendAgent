@@ -40,6 +40,8 @@ def clear_scene():
     # (LLM scripts often assume that, e.g. scene.collection.objects.unlink(obj)).
     for coll in list(bpy.data.collections):
         bpy.data.collections.remove(coll)
+    vl = bpy.context.view_layer
+    vl.active_layer_collection = vl.layer_collection
     for coll in (bpy.data.meshes, bpy.data.materials, bpy.data.cameras, bpy.data.lights):
         for block in list(coll):
             if block.users == 0:
