@@ -69,6 +69,9 @@ def _feedback(state: State) -> str:
     elif rev and not rev["approved"]:
         parts.append(f"The geometry checks passed, but a visual reviewer looked at renders and rejected "
                      f"it (score {rev['score']}/10):\n- " + "\n- ".join(rev["issues"]))
+        if state.get("plan_text"):
+            parts.append("The part plan has been updated to fix this. Rebuild following the NEW plan:\n"
+                         + state["plan_text"])
     if r.get("objects"):
         parts.append("Objects as they ended up in the scene (metres). Compare these real "
                      "dimensions with the ones you intended:\n" + _scene_table(r["objects"]))
