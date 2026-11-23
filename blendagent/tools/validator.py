@@ -78,8 +78,45 @@ def _lookup(prompt: str | None):
     return None, None
 
 
-def validate_scene(objects: list[dict], prompt: str | None = None) -> dict:
+def _match(name: str, parts: list[dict]):
+    n = name.lower()
+    for o in parts:
+        base = o["name"].lower().split(".")[0]   # Blender may append .001
+        if base == n:
+            return o
+    return None
+
+
+def check_against_plan(parts: list[dict], plan: dict) -> list[dict]:
+    """Compare built objects with the Planner's part list (names, sizes, centres)."""
+    issues = []
+    for pp in plan.get("parts", []):
+        o = _match(pp["name"], parts)
+        if o is None:
+            issues.append({"severity": "error", "check": "missing_part",
+                           "message": f"Planned part '{pp['name']}' was not found. Create an object "
+                                      f"named exactly '{pp['name']}'."})
+            continue
+        size = [o["bbox_max"][i] - o["bbox_min"][i] for i in range(3)]
+        center = [(o["bbox_max"][i] + o["bbox_min"][i]) / 2 for i in range(3)]
+        want_size, want_loc = pp["dimensions"], pp["location"]
+        if any(abs(size[i] - want_size[i]) > max(0.02, 0.25 * want_size[i]) for i in range(3)):
+            issues.append({"severity": "error", "check": "plan_size",
+                           "message": f"'{o['name']}' is {[round(v, 3) for v in size]} m but the plan says "
+                                      f"{want_size} m."})
+        tol = max(0.03, 0.1 * max(want_size))
+        if any(abs(center[i] - want_loc[i]) > tol for i in range(3)):
+            issues.append({"severity": "error", "check": "plan_position",
+                           "message": f"'{o['name']}' is centred at {[round(v, 3) for v in center]} but the "
+                                      f"plan says {want_loc}."})
+    return issues
+
+
+def validate_scene(objects: list[dict], prompt: str | None = None, plan: dict | None = None) -> dict:
     """Check a scene summary for physical / structural problems.
+
+    If a Planner plan is given, also check every planned part exists with the planned
+    size and position.
 
     Returns {"ok": bool, "issues": [{"severity", "check", "message"}], "stats": {...}}.
     ok is False when there is at least one issue with severity "error".
@@ -165,6 +202,9 @@ def validate_scene(objects: list[dict], prompt: str | None = None) -> dict:
                     add("error", "part_height",
                         f"The top of '{o['name']}' is at z = {o['bbox_max'][2]:.3f} m; for a {key} "
                         f"the {kw} surface should be {lo}-{hi} m above the floor.")
+
+    if plan:
+        issues.extend(check_against_plan(parts, plan))
 
     stats = {"parts": len(parts), "size": size, "category": key}
     return {"ok": not any(i["severity"] == "error" for i in issues), "issues": issues, "stats": stats}
