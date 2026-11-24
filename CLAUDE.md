@@ -19,7 +19,7 @@ Benchmarked against a single-shot baseline. **Zero cost**: free tiers only.
 ## Architecture
 
 ```
-prompt -> retrieve (RAG) -> Planner -> Coder -> execute (Blender) -> Validator --ok--> Critic --ok--> END
+prompt -> retrieve (RAG) -> Planner -> compile plan / Coder -> execute (Blender) -> Validator --ok--> Critic --ok--> END
                                          ^                              |               |
                                          +------ crash / geometry ------+               |
                                          +------------ replan (Planner) <---------------+
@@ -45,6 +45,8 @@ signatures for this), Streamlit UI, final benchmark with `openai/gpt-oss-120b`.
 - Models by role (decided 2026-11-24): **Planner = `gpt-oss-120b`** (few calls, needs spatial reasoning;
   plan quality was the bottleneck), **Coder = `gpt-oss-20b`** (many calls, mostly turns plan lines into helper
   calls). Gemini Flash for the critic. `run_pipeline(planner_model=...)` switches the Planner model.
+- First draft of every planned object is COMPILED from the plan (`agents/plan_compiler.py`, no LLM); the Coder
+  LLM only repairs failures. If the same failure repeats twice, that Coder turn escalates to 120B.
 - Agent Coder gets predefined helpers `box()`, `lathe()`, `tube()` (`tools/bpy_helpers.py`, exec'd before every
   script); the baseline prompt does not mention them. Planner part types include `lathe` and `curve`.
 - RAG holds **tested example scripts for inspiration**, not answers. Every file in `knowledge/`

@@ -21,6 +21,7 @@ from typing import TypedDict
 from langgraph.graph import END, StateGraph
 
 from blendagent.agents.critic import critique
+from blendagent.agents.plan_compiler import compile_plan
 from blendagent.agents.planner import make_plan, plan_to_text, revise_plan
 from blendagent.codegen import HELPERS_PROMPT, SYSTEM_PROMPT, extract_code
 from blendagent.llm import DEV_MODEL, FINAL_MODEL, chat
@@ -33,6 +34,9 @@ class State(TypedDict, total=False):
     prompt: str
     model: str            # Coder model
     planner_model: str    # Planner model (may be stronger: planning is few calls, coding is many)
+    allow_escalation: bool
+    escalation_model: str
+    escalations: int
     use_planner: bool
     use_critic: bool
     use_rag: bool
@@ -115,9 +119,23 @@ def plan_node(state: State) -> State:
                             plan_problems=out["problems"])}
 
 
+def _failure_signature(entry: dict) -> tuple:
+    return (entry.get("executed"), tuple(sorted(entry.get("issues") or [])), tuple(entry.get("error") or []))
+
+
+def _should_escalate(state: State) -> bool:
+    """Same failure twice in a row -> the cheap Coder is stuck: use the strong model for this turn."""
+    codes = [h for h in state.get("history", []) if h.get("step") == "code"]
+    return len(codes) >= 2 and _failure_signature(codes[-1]) == _failure_signature(codes[-2])
+
+
 def write_code(state: State) -> State:
     if state.get("code") and not state.get("attempt"):
         return {"attempt": 1}   # repair mode: caller supplied the first script
+    if state.get("plan") and not state.get("code"):
+        # Deterministic first draft (and after every replan): compile the plan, no LLM call.
+        return {"code": compile_plan(state["plan"]), "attempt": state.get("attempt", 0) + 1, "review": None,
+                "history": _log(state, step="compile", attempt=state.get("attempt", 0) + 1)}
     request = f"Create: {state['prompt']}"
     if state.get("plan_text"):
         request += ("\n\nFollow this part plan exactly. Create one object per part, named exactly as in "
@@ -132,9 +150,17 @@ def write_code(state: State) -> State:
         # Keep context short: only the last attempt + its feedback, not the whole history.
         messages += [{"role": "assistant", "content": f"```python\n{state['code']}\n```"},
                      {"role": "user", "content": _feedback(state)}]
-    reply = chat(messages, model=state.get("model", DEV_MODEL))
-    return {"code": extract_code(reply), "attempt": state.get("attempt", 0) + 1,
-            "llm_calls": state.get("llm_calls", 0) + 1, "review": None}
+    model = state.get("model", DEV_MODEL)
+    escalated = state.get("allow_escalation", True) and _should_escalate(state)
+    if escalated:
+        model = state.get("escalation_model") or FINAL_MODEL
+    reply = chat(messages, model=model)
+    out = {"code": extract_code(reply), "attempt": state.get("attempt", 0) + 1,
+           "llm_calls": state.get("llm_calls", 0) + 1, "review": None}
+    if escalated:
+        out["escalations"] = state.get("escalations", 0) + 1
+        out["history"] = _log(state, step="escalate", attempt=out["attempt"], model=model)
+    return out
 
 
 def execute(state: State) -> State:
@@ -164,7 +190,7 @@ def replan_node(state: State) -> State:
     out = revise_plan(state["prompt"], state["plan"], issues,
                       model=state.get("planner_model") or state.get("model", DEV_MODEL))
     plan = out["plan"] if out["plan"] and out["plan"].get("parts") else state["plan"]
-    return {"plan": plan, "plan_text": plan_to_text(plan),
+    return {"plan": plan, "plan_text": plan_to_text(plan), "code": "",      # recompile from the new plan
             "llm_calls": state.get("llm_calls", 0) + out["llm_calls"],
             "history": _log(state, step="replan", parts=len(plan["parts"]), plan_problems=out["problems"])}
 
@@ -236,7 +262,7 @@ def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, 
         "method": method or ("full" if use_planner and use_critic else "coder"),
         "plan": final.get("plan"), "examples": [e["id"] for e in final.get("examples") or []],
         "validation": final["validation"], "review": final.get("review"),
-        "attempts": final["attempt"], "critic_rounds": final.get("critic_rounds", 0),
+        "attempts": final["attempt"], "escalations": final.get("escalations", 0), "critic_rounds": final.get("critic_rounds", 0),
         "llm_calls": final.get("llm_calls", 0), "history": final["history"],
     })
     with open(f"{result['out_dir']}/result.json", "w", encoding="utf-8") as f:
