@@ -30,7 +30,8 @@ Predefined helper functions (already defined in the script environment - call th
   Solid: profile starts and ends at radius 0. Open hollow vessel: outer wall line only + thickness (e.g. 0.004).
 - tube(name, points, radius) -> object. Round pipe along a smooth curve through world points: handles, hooks,
   arms, bent stems, pipes; radius may be a list (one per point) for a taper.
-When the part plan says lathe(...) or tube(...) for a part, call exactly that helper with those values.
+When the part plan says lathe(...) or tube(...) for a part, call exactly that helper with those values and do not
+move the returned object: lathe's location is the bottom of the axis (usually z = 0), tube points are world coordinates.
 Other primitives: use box() for boxes and bpy.ops.mesh.primitive_*_add for cylinders, spheres, cones, tori."""
 
 

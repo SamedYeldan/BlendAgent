@@ -285,11 +285,13 @@ def plan_to_text(plan: dict) -> str:
         prim = p.get("primitive", "cube")
         sup, notes = p.get("supported_by", "floor"), p.get("notes", "")
         if prim == "lathe":
-            lines.append(f"- {p['name']}: lathe(name='{p['name']}', profile={p.get('profile')}, "
+            lines.append(f"- {p['name']} (copy this call exactly, do not set .location afterwards): "
+                         f"lathe(name='{p['name']}', profile={p.get('profile')}, "
                          f"location=({p.get('base_xy', [0, 0])[0]}, {p.get('base_xy', [0, 0])[1]}, 0), "
                          f"thickness={p.get('thickness', 0)}) | rests on {sup} | {notes}")
         elif prim == "curve":
-            lines.append(f"- {p['name']}: tube(name='{p['name']}', points={p.get('points')}, "
+            lines.append(f"- {p['name']} (copy this call exactly, do not set .location afterwards): "
+                         f"tube(name='{p['name']}', points={p.get('points')}, "
                          f"radius={p.get('radius')}) | rests on {sup} | {notes}")
         else:
             lines.append(f"- {p['name']}: {prim}, dimensions {p.get('dimensions')}, center {p.get('location')} "

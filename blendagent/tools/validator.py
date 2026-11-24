@@ -109,9 +109,16 @@ def check_against_plan(parts: list[dict], plan: dict) -> list[dict]:
                                       f"{want_size} m."})
         tol = max(0.03, 0.1 * max(want_size))
         if any(abs(center[i] - want_loc[i]) > tol for i in range(3)):
-            issues.append({"severity": "error", "check": "plan_position",
-                           "message": f"'{o['name']}' is centred at {[round(v, 3) for v in center]} but the "
-                                      f"plan says {want_loc}."})
+            msg = f"'{o['name']}' is centred at {[round(v, 3) for v in center]} but the plan says {want_loc}."
+            prim = pp.get("primitive")
+            if prim == "lathe":
+                bx, by = pp.get("base_xy", [0, 0])[:2]
+                msg += (f" For lathe() the location is the BOTTOM of the axis, not the centre: use exactly "
+                        f"location=({bx}, {by}, 0) and the profile z values as given; do not move the object.")
+            elif prim == "curve":
+                msg += (" tube() points are already world coordinates: call it with the plan's points and do NOT "
+                        "change .location afterwards.")
+            issues.append({"severity": "error", "check": "plan_position", "message": msg})
     return issues
 
 
