@@ -9,6 +9,7 @@ The plan is used three ways:
 from __future__ import annotations
 
 import json
+import math
 import re
 
 from blendagent.llm import DEV_MODEL, chat
@@ -84,6 +85,71 @@ def normalize_plan(plan: dict) -> dict:
         except (TypeError, ValueError, IndexError):
             pass                                  # check_plan reports the malformed part
     return plan
+
+
+HOLLOW_WORDS = ("mug", "cup", "glass", "vase", "bowl", "pot", "jar", "bucket", "planter", "basket")
+
+
+def _profile_radius(part, z):
+    """Outer radius of a lathe part at height z (linear interpolation over its profile), or None."""
+    prof = sorted(((float(r), float(pz)) for r, pz in part.get("profile", [])), key=lambda q: q[1])
+    best = None
+    for (r0, z0), (r1, z1) in zip(prof, prof[1:]):
+        if z0 - 1e-6 <= z <= z1 + 1e-6:
+            r = r0 if z1 == z0 else r0 + (r1 - r0) * (z - z0) / (z1 - z0)
+            best = r if best is None else max(best, r)
+    return best
+
+
+def check_shapes(plan: dict, prompt: str | None) -> list[str]:
+    """Checks specific to lathe/curve parts - the mistakes the 20B planner makes most."""
+    problems = []
+    parts = {p["name"]: p for p in plan.get("parts", [])}
+    lathes = [p for p in parts.values() if p.get("primitive") == "lathe" and p.get("profile")]
+    # 1) Several lathe parts stacked on the same axis should be ONE profile (smooth silhouette).
+    axes = {}
+    for p in lathes:
+        axes.setdefault(tuple(round(float(c), 3) for c in p.get("base_xy", [0, 0])), []).append(p["name"])
+    for axis, names in axes.items():
+        if len(names) > 1:
+            problems.append(f"Parts {names} are lathe parts on the same axis {list(axis)}: merge them into ONE lathe "
+                            "part with a single continuous profile (bottom to top).")
+    # 2) Open vessels need a wall thickness (otherwise the top is a closed lid).
+    text = (prompt or "").lower()
+    if any(w in text for w in HOLLOW_WORDS):
+        main = max(lathes, key=lambda p: p["dimensions"][0] * p["dimensions"][2], default=None)
+        if main is not None and not main.get("thickness"):
+            last = main["profile"][-1]
+            if float(last[0]) < 1e-6:
+                problems.append(f"'{main['name']}' should be an OPEN hollow vessel: end its profile at the rim "
+                                "(not back on the axis) and add \"thickness\": 0.004.")
+            else:
+                problems.append(f"'{main['name']}' is an open vessel: add \"thickness\" (e.g. 0.004) so it has a wall.")
+    # 3) Curves attached to a lathe body: ends on the body surface, middle outside it.
+    for p in parts.values():
+        sup = parts.get(p.get("supported_by"))
+        if p.get("primitive") != "curve" or not p.get("points") or not sup or sup.get("primitive") != "lathe":
+            continue
+        bx, by = sup.get("base_xy", [0, 0])
+        def radial(q):
+            return math.hypot(float(q[0]) - bx, float(q[1]) - by)
+        def attached(q):
+            r = _profile_radius(sup, float(q[2]))
+            return r is not None and radial(q) <= r + max(0.01, 0.15 * r)    # on or just inside the wall
+        ends = [p["points"][0], p["points"][-1]]
+        both = "handle" in p["name"].lower()             # a handle is attached at both ends, a spout at one
+        bad = [q for q in ends if not attached(q)]
+        if (both and bad) or (not both and len(bad) == 2):
+            for q in bad:
+                r = _profile_radius(sup, float(q[2]))
+                where = f"{r:.3f}" if r is not None else "outside the body's height range"
+                problems.append(f"'{p['name']}' end point {q} is not attached to '{sup['name']}' (body radius "
+                                f"there: {where}); move it onto or slightly into the body surface.")
+        mids = p["points"][1:-1]
+        if mids and all((_profile_radius(sup, float(q[2])) or 0) > radial(q) for q in mids):
+            problems.append(f"'{p['name']}' runs INSIDE '{sup['name']}': its middle points must stick out "
+                            "beyond the body radius (e.g. a handle bulges 3-4 cm outwards on one side).")
+    return problems
 
 
 def _bottom_top(p):
@@ -165,6 +231,7 @@ def check_plan(plan: dict, prompt: str | None = None) -> list[str]:
             if ov > 0.2 * small:
                 problems.append(f"'{a}' and '{b}' overlap by {100 * ov / small:.0f}% of the smaller part; "
                                 "move them apart.")
+    problems += check_shapes(plan, prompt)
     return problems
 
 
