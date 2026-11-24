@@ -73,5 +73,11 @@ signatures for this), Streamlit UI, final benchmark with `openai/gpt-oss-120b`.
 - gpt-oss is a reasoning model: use `reasoning_effort="low"` or answers come back empty/cut off.
 - Common bpy mistakes of the 20B model (now in `codegen.SYSTEM_PROMPT`): cube size vs scale,
   placing parts from local `bound_box`, torus orientation.
+- bpy gotchas found while building `knowledge/`: SCREW (lathe) `merge_threshold` defaults to 1 cm and
+  collapses small profiles (set 0.0001); `bpy.ops.mesh.subdivide` only acts on selected geometry (call
+  `select_all(action="SELECT")` first); deleting vertices via edit-mode selection is unreliable after
+  creating a primitive (use `bmesh.ops.delete`); bezier AUTO handles round a closed square into a circle
+  (use a POLY spline); to rotate around a hinge, `transform_apply(location=True)` with the mesh built at
+  the hinge first.
 - The scene starts with no collections; use `bpy.context.scene.collection` to link new objects.
 - PowerShell 5.1 `Out-File -Encoding utf8` writes a BOM, which breaks `.env` parsing.
