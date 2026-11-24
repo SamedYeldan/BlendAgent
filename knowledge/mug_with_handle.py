@@ -36,6 +36,7 @@ screw.angle = math.radians(360)
 screw.steps = 64
 screw.render_steps = 64
 screw.use_merge_vertices = True
+screw.merge_threshold = 0.0001   # default 1 cm would merge nearby profile points
 screw.use_normal_calculate = True
 sub = body.modifiers.new("Smooth", "SUBSURF")
 sub.levels = 1

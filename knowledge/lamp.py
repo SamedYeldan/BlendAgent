@@ -20,6 +20,7 @@ def lathe(name, profile, steps=64, thickness=0.0, subsurf=1):
     m = obj.modifiers.new("Lathe", "SCREW")
     m.axis, m.angle, m.steps, m.render_steps = "Z", math.radians(360), steps, steps
     m.use_merge_vertices = True
+    m.merge_threshold = 0.0001         # default 1 cm merges points of small objects
     m.use_normal_calculate = True
     if thickness:
         s = obj.modifiers.new("Wall", "SOLIDIFY")

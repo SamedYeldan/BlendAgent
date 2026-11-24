@@ -17,6 +17,7 @@ def lathe(name, profile, steps=32):
     m = obj.modifiers.new("Lathe", "SCREW")
     m.axis, m.angle, m.steps, m.render_steps = "Z", math.radians(360), steps, steps
     m.use_merge_vertices = True
+    m.merge_threshold = 0.0001         # default 1 cm merges points of small objects
     bpy.context.view_layer.objects.active = obj
     obj.select_set(True)
     bpy.ops.object.modifier_apply(modifier=m.name)
