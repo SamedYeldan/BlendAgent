@@ -74,7 +74,8 @@ def normalize_plan(plan: dict) -> dict:
                 p["dimensions"] = [2 * r, 2 * r, max(zs) - min(zs)]
                 p["location"] = [bx, by, (max(zs) + min(zs)) / 2]
             elif prim == "curve" and p.get("points"):
-                rad = float(p.get("radius", 0.01))
+                r0 = p.get("radius", 0.01)
+                rad = max(float(x) for x in r0) if isinstance(r0, (list, tuple)) else float(r0)
                 pts = [[float(c) for c in q] for q in p["points"]]
                 mn = [min(q[i] for q in pts) - rad for i in range(3)]
                 mx = [max(q[i] for q in pts) + rad for i in range(3)]
