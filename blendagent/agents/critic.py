@@ -71,7 +71,13 @@ def _models():
     return [env] + DEFAULT_MODELS if env else DEFAULT_MODELS
 
 
-def critique(render_paths: dict, prompt: str, plan_text: str | None = None) -> dict:
+EDIT_CHECK = """This model is an EDITED version. The user then asked for this change: "{edit}".
+Also check that the change is clearly visible. If it is not applied, set approved false and say so in issues.
+"""
+
+
+def critique(render_paths: dict, prompt: str, plan_text: str | None = None,
+             edit_request: str | None = None) -> dict:
     """Return {"approved": bool, "score": int, "issues": [str], "model": str}.
 
     render_paths: {"front", "side", "top", "iso": png path} as returned by execute_script.

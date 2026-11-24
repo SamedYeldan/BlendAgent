@@ -320,3 +320,63 @@ def revise_plan(prompt: str, plan: dict, reviewer_issues: list[str], model: str 
     except (ValueError, json.JSONDecodeError, KeyError, TypeError) as e:
         return {"plan": plan, "problems": [f"Invalid revised plan: {e}"], "llm_calls": 1}
     return {"plan": new_plan, "problems": problems, "llm_calls": 1}
+
+
+EDIT_INSTRUCTIONS = """The user looked at a model built exactly from this plan and asks for a CHANGE:
+"{edit}"
+Edit the PLAN to make this change. Rules:
+- Change only what the request is about, plus parts that must follow so everything still touches
+  (e.g. a longer table top moves the legs to the new corners; a taller seat makes the legs longer).
+- Keep every other part exactly as it is: same name, primitive, sizes and position.
+- Keep part names stable; new parts get new unique names; remove a part only if the request asks for it.
+- Update "overall_dimensions" if the size changes.
+The request may be in any language (e.g. Turkish). Return the full JSON plan again."""
+
+
+def edit_plan(prompt: str, plan: dict, edit_request: str, model: str = DEV_MODEL,
+              max_attempts: int = 2) -> dict:
+    """Apply a user's edit request ("make the table longer") to an existing plan.
+
+    The Planner gets the current plan and only the change, so the rest of the object stays as it was.
+    Returns {"plan": dict, "problems": [...], "llm_calls": n}; on failure the old plan is returned.
+    """
+    messages = [{"role": "system", "content": PLANNER_PROMPT},
+                {"role": "user", "content": f"Plan: {prompt}"},
+                {"role": "assistant", "content": json.dumps(plan)},
+                {"role": "user", "content": EDIT_INSTRUCTIONS.format(edit=edit_request)}]
+    new_plan, problems, calls = None, ["not edited yet"], 0
+    for _ in range(max_attempts):
+        reply = chat(messages, model=model, max_tokens=4000)
+        calls += 1
+        try:
+            new_plan = _extract_json(reply)
+            problems = check_plan(new_plan, prompt)
+        except (ValueError, json.JSONDecodeError, KeyError, TypeError) as e:
+            new_plan, problems = None, [f"Invalid JSON plan: {e}"]
+        if not problems:
+            break
+        messages += [{"role": "assistant", "content": reply},
+                     {"role": "user", "content": "Fix these problems, keep the requested change, and return "
+                                                 "the full JSON again:\n- " + "\n- ".join(problems)}]
+    if not new_plan or not new_plan.get("parts"):
+        return {"plan": plan, "problems": problems, "llm_calls": calls}
+    return {"plan": new_plan, "problems": problems, "llm_calls": calls}
+
+
+_GEOMETRY_KEYS = ("primitive", "dimensions", "location", "base_xy", "profile", "thickness", "points", "radius",
+                  "supported_by")
+
+
+def plan_diff(old: dict, new: dict) -> dict:
+    """Which parts an edit added, removed or changed (no LLM; for reports and checks).
+
+    Returns {"added": [names], "removed": [names], "changed": {name: [keys]}, "unchanged": [names]}.
+    """
+    a = {p["name"]: p for p in old.get("parts", [])}
+    b = {p["name"]: p for p in new.get("parts", [])}
+    changed, unchanged = {}, []
+    for name in a.keys() & b.keys():
+        keys = [k for k in _GEOMETRY_KEYS if a[name].get(k) != b[name].get(k)]
+        (changed.__setitem__(name, keys) if keys else unchanged.append(name))
+    return {"added": sorted(b.keys() - a.keys()), "removed": sorted(a.keys() - b.keys()),
+            "changed": dict(sorted(changed.items())), "unchanged": sorted(unchanged)}

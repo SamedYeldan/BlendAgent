@@ -23,7 +23,7 @@ from langgraph.graph import END, StateGraph
 from blendagent.agents.critic import critique
 from blendagent.agents.plan_compiler import compile_plan
 from blendagent.agents.react_coder import describe_failure, react_fix
-from blendagent.agents.planner import make_plan, plan_to_text, revise_plan
+from blendagent.agents.planner import edit_plan, make_plan, plan_diff, plan_to_text, revise_plan
 from blendagent.codegen import HELPERS_PROMPT, SYSTEM_PROMPT, extract_code
 from blendagent.llm import DEV_MODEL, FINAL_MODEL, chat
 from blendagent.rag.store import retrieve
@@ -54,6 +54,8 @@ class State(TypedDict, total=False):
     critic_rounds: int
     llm_calls: int
     history: list[dict]
+    edit_request: str | None   # edit mode: change asked for on an existing plan
+    base_plan: dict | None     # edit mode: the plan before the change
 
 
 # ---------- helpers ----------
@@ -118,6 +120,17 @@ def plan_node(state: State) -> State:
             "llm_calls": state.get("llm_calls", 0) + out["llm_calls"],
             "history": _log(state, step="plan", parts=len(plan["parts"]) if plan else 0,
                             plan_problems=out["problems"])}
+
+
+def edit_node(state: State) -> State:
+    """Edit mode: change the existing plan instead of planning from scratch."""
+    out = edit_plan(state["prompt"], state["base_plan"], state["edit_request"],
+                    model=state.get("planner_model") or state.get("model", DEV_MODEL))
+    plan = out["plan"]
+    return {"plan": plan, "plan_text": plan_to_text(plan),
+            "llm_calls": state.get("llm_calls", 0) + out["llm_calls"],
+            "history": _log(state, step="edit", request=state["edit_request"], parts=len(plan["parts"]),
+                            plan_problems=out["problems"], diff=plan_diff(state["base_plan"], plan))}
 
 
 def _failure_signature(entry: dict) -> tuple:
@@ -199,7 +212,8 @@ def validate(state: State) -> State:
 
 
 def critic_node(state: State) -> State:
-    rev = critique(state["result"]["renders"], state["prompt"], state.get("plan_text"))
+    rev = critique(state["result"]["renders"], state["prompt"], state.get("plan_text"),
+                   edit_request=state.get("edit_request"))
     return {"review": rev, "critic_rounds": state.get("critic_rounds", 0) + 1,
             "history": _log(state, step="critic", attempt=state["attempt"], approved=rev["approved"],
                             score=rev["score"], issues=rev["issues"], model=rev.get("model"),
@@ -208,6 +222,8 @@ def critic_node(state: State) -> State:
 
 def replan_node(state: State) -> State:
     issues = state["review"]["issues"]
+    if state.get("edit_request"):     # keep the requested change while fixing the critic's issues
+        issues = issues + [f"Keep the user's requested change applied: {state['edit_request']}"]
     out = revise_plan(state["prompt"], state["plan"], issues,
                       model=state.get("planner_model") or state.get("model", DEV_MODEL))
     plan = out["plan"] if out["plan"] and out["plan"].get("parts") else state["plan"]
@@ -247,13 +263,17 @@ def after_critic(state: State) -> str:
     return "replan" if state.get("plan") else "write_code"
 
 
-def build_graph(use_planner: bool, use_rag: bool = False):
+def build_graph(use_planner: bool, use_rag: bool = False, edit: bool = False):
     g = StateGraph(State)
     g.add_node("write_code", write_code)
     g.add_node("execute", execute)
     g.add_node("validate", validate)
     g.add_node("critic", critic_node)
     first = "plan" if use_planner else "write_code"
+    if edit:                          # edit mode: start from the existing plan, no retrieval
+        use_planner, use_rag, first = True, False, "edit"
+        g.add_node("edit", edit_node)
+        g.add_edge("edit", "write_code")
     if use_rag:
         g.add_node("retrieve", retrieve_node)
         g.set_entry_point("retrieve")
@@ -282,18 +302,28 @@ def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, 
                  planner_model: str | None = FINAL_MODEL,
                  use_rag: bool = True,
                  max_code_attempts: int = 4, max_critic_rounds: int = 2,
-                 initial_code: str | None = None, method: str | None = None) -> dict:
-    """Run the agent pipeline; returns the final attempt's execute result plus metadata."""
+                 initial_code: str | None = None, method: str | None = None,
+                 initial_plan: dict | None = None, edit_request: str | None = None) -> dict:
+    """Run the agent pipeline; returns the final attempt's execute result plus metadata.
+
+    Edit mode (initial_plan + edit_request): the Planner changes the existing plan, then the usual
+    compile -> execute -> validate -> (ReAct) -> critic loop runs on it.
+    """
+    edit = bool(initial_plan and edit_request)
     state: State = {"prompt": prompt, "model": model, "use_planner": use_planner,
                     "use_critic": use_critic, "use_rag": use_rag, "planner_model": planner_model, "max_code_attempts": max_code_attempts,
                     "max_critic_rounds": max_critic_rounds}
     if initial_code:
         state["code"] = initial_code
-    final = build_graph(use_planner, use_rag).invoke(state, {"recursion_limit": 50})
+    if edit:
+        state.update(edit_request=edit_request, base_plan=initial_plan)
+    final = build_graph(use_planner, use_rag, edit=edit).invoke(state, {"recursion_limit": 50})
     result = dict(final["result"])
     result.update({
         "prompt": prompt, "model": model, "planner_model": planner_model if use_planner else None,
-        "method": method or ("full" if use_planner and use_critic else "coder"),
+        "method": method or ("edit" if edit else "full" if use_planner and use_critic else "coder"),
+        "edit_request": edit_request if edit else None,
+        "plan_diff": plan_diff(initial_plan, final["plan"]) if edit and final.get("plan") else None,
         "plan": final.get("plan"), "examples": [e["id"] for e in final.get("examples") or []],
         "validation": final["validation"], "review": final.get("review"),
         "attempts": final["attempt"], "escalations": final.get("escalations", 0), "critic_rounds": final.get("critic_rounds", 0),
