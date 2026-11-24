@@ -72,12 +72,15 @@ def _models():
 
 
 EDIT_CHECK = """This model is an EDITED version. The user then asked for this change: "{edit}".
-Also check that the change is clearly visible. If it is not applied, set approved false and say so in issues.
+Also check that the change is clearly visible and that the rest kept its shape and proportions
+(a taller/bigger part should look like the same part scaled, not stretched in one spot or only thicker).
+If BEFORE images are given, compare against them. If the change is missing or distorted the shape,
+set approved false and say so in issues.
 """
 
 
 def critique(render_paths: dict, prompt: str, plan_text: str | None = None,
-             edit_request: str | None = None) -> dict:
+             edit_request: str | None = None, before_renders: dict | None = None) -> dict:
     """Return {"approved": bool, "score": int, "issues": [str], "model": str}.
 
     render_paths: {"front", "side", "top", "iso": png path} as returned by execute_script.
@@ -93,6 +96,11 @@ def critique(render_paths: dict, prompt: str, plan_text: str | None = None,
         if view in render_paths:
             with open(render_paths[view], "rb") as f:
                 contents += [f"{view.upper()} view:", types.Part.from_bytes(data=f.read(), mime_type="image/png")]
+    for view in ("front", "iso"):           # edit mode: the version before the change
+        if before_renders and os.path.exists(before_renders.get(view, "")):
+            with open(before_renders[view], "rb") as f:
+                contents += [f"BEFORE the edit, {view.upper()} view:",
+                             types.Part.from_bytes(data=f.read(), mime_type="image/png")]
 
     last_error = None
     for model in _models():

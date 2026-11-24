@@ -56,6 +56,7 @@ class State(TypedDict, total=False):
     history: list[dict]
     edit_request: str | None   # edit mode: change asked for on an existing plan
     base_plan: dict | None     # edit mode: the plan before the change
+    base_renders: dict | None  # edit mode: renders of the version before the change (critic compares)
 
 
 # ---------- helpers ----------
@@ -130,7 +131,8 @@ def edit_node(state: State) -> State:
     return {"plan": plan, "plan_text": plan_to_text(plan),
             "llm_calls": state.get("llm_calls", 0) + out["llm_calls"],
             "history": _log(state, step="edit", request=state["edit_request"], parts=len(plan["parts"]),
-                            plan_problems=out["problems"], diff=plan_diff(state["base_plan"], plan))}
+                            ops=out.get("ops"), plan_problems=out["problems"],
+                            diff=plan_diff(state["base_plan"], plan))}
 
 
 def _failure_signature(entry: dict) -> tuple:
@@ -213,7 +215,7 @@ def validate(state: State) -> State:
 
 def critic_node(state: State) -> State:
     rev = critique(state["result"]["renders"], state["prompt"], state.get("plan_text"),
-                   edit_request=state.get("edit_request"))
+                   edit_request=state.get("edit_request"), before_renders=state.get("base_renders"))
     return {"review": rev, "critic_rounds": state.get("critic_rounds", 0) + 1,
             "history": _log(state, step="critic", attempt=state["attempt"], approved=rev["approved"],
                             score=rev["score"], issues=rev["issues"], model=rev.get("model"),
@@ -303,7 +305,8 @@ def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, 
                  use_rag: bool = True,
                  max_code_attempts: int = 4, max_critic_rounds: int = 2,
                  initial_code: str | None = None, method: str | None = None,
-                 initial_plan: dict | None = None, edit_request: str | None = None) -> dict:
+                 initial_plan: dict | None = None, edit_request: str | None = None,
+                 initial_renders: dict | None = None) -> dict:
     """Run the agent pipeline; returns the final attempt's execute result plus metadata.
 
     Edit mode (initial_plan + edit_request): the Planner changes the existing plan, then the usual
@@ -316,7 +319,7 @@ def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, 
     if initial_code:
         state["code"] = initial_code
     if edit:
-        state.update(edit_request=edit_request, base_plan=initial_plan)
+        state.update(edit_request=edit_request, base_plan=initial_plan, base_renders=initial_renders)
     final = build_graph(use_planner, use_rag, edit=edit).invoke(state, {"recursion_limit": 50})
     result = dict(final["result"])
     result.update({

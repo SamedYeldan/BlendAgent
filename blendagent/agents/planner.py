@@ -322,28 +322,72 @@ def revise_plan(prompt: str, plan: dict, reviewer_issues: list[str], model: str 
     return {"plan": new_plan, "problems": problems, "llm_calls": 1}
 
 
-EDIT_INSTRUCTIONS = """The user looked at a model built exactly from this plan and asks for a CHANGE:
+EDIT_OPS_PROMPT = """The user looked at a model built exactly from this plan and asks for a CHANGE:
+"{edit}"
+Do NOT rewrite the plan. Choose edit OPERATIONS; code applies them to every point of a part, so the
+shape keeps its proportions. Return ONLY JSON: {{"ops": [...]}} with ops from:
+- {{"op": "scale", "parts": [names], "factor": number or [sx, sy, sz], "anchor": "bottom"|"center"|"attach",
+   "keep_size": [names]}}
+  Scales the parts as one group around the anchor (bottom = bottom centre of the group, center = its centre,
+  attach = for ONE handle/curve part: where it meets the body, so it grows outwards and stays attached).
+  Parts listed in keep_size only move with the scaling (e.g. legs that must stay at the corners).
+  Parts resting on the scaled parts move along automatically.
+- {{"op": "move", "parts": [names], "offset": [dx, dy, dz]}} (metres)
+- {{"op": "set", "part": name, "key": "thickness"|"radius"|"notes", "value": ...}}
+- {{"op": "rewrite"}} ONLY if the change cannot be done with the ops above (adding/removing/re-shaping parts).
+Examples: "make the vase taller" -> scale [VaseBody] [1, 1, 1.3] anchor bottom.
+"make the handle bigger" -> scale [Handle] 1.3 anchor attach.
+"make the table longer" -> scale [Top, Leg1, Leg2, Leg3, Leg4] [1.3, 1, 1] anchor center keep_size [Leg1..Leg4].
+"make the table taller" -> scale [Leg1, Leg2, Leg3, Leg4] [1, 1, 1.2] anchor bottom (the top follows).
+Use moderate factors (1.2-1.5 for "bigger/longer", 0.7-0.8 for "smaller") unless a number is given.
+The request may be in any language (e.g. Turkish)."""
+
+
+def edit_plan(prompt: str, plan: dict, edit_request: str, model: str = DEV_MODEL) -> dict:
+    """Apply a user's edit request ("masayı uzat") to an existing plan.
+
+    The Planner picks edit operations (scale/move/set); plan_edit.apply_ops applies them without an LLM,
+    so shapes stay proportional. Falls back to a full rewrite only for changes ops cannot express.
+    Returns {"plan": dict, "problems": [...], "llm_calls": n, "ops": [...]}.
+    """
+    from blendagent.agents.plan_edit import apply_ops
+    messages = [{"role": "system", "content": PLANNER_PROMPT},
+                {"role": "user", "content": f"Plan: {prompt}"},
+                {"role": "assistant", "content": json.dumps(plan)},
+                {"role": "user", "content": EDIT_OPS_PROMPT.format(edit=edit_request)}]
+    reply = chat(messages, model=model, max_tokens=2000)
+    try:
+        ops = _extract_json(reply).get("ops") or []
+    except (ValueError, json.JSONDecodeError, AttributeError) as e:
+        return {"plan": plan, "problems": [f"Invalid edit ops: {e}"], "llm_calls": 1, "ops": []}
+    if any(o.get("op") == "rewrite" for o in ops):
+        out = rewrite_plan(prompt, plan, edit_request, model=model)
+        return {**out, "llm_calls": out["llm_calls"] + 1, "ops": ops}
+    new_plan, op_problems = apply_ops(plan, ops)
+    return {"plan": new_plan, "problems": op_problems + check_plan(new_plan, prompt), "llm_calls": 1, "ops": ops}
+
+
+REWRITE_INSTRUCTIONS = """The user looked at a model built exactly from this plan and asks for a CHANGE:
 "{edit}"
 Edit the PLAN to make this change. Rules:
-- Change only what the request is about, plus parts that must follow so everything still touches
-  (e.g. a longer table top moves the legs to the new corners; a taller seat makes the legs longer).
+- Change only what the request is about, plus parts that must follow so everything still touches.
 - Keep every other part exactly as it is: same name, primitive, sizes and position.
 - Keep part names stable; new parts get new unique names; remove a part only if the request asks for it.
+- When a part gets bigger/smaller, scale ALL its points/profile together so its shape keeps its proportions.
 - Update "overall_dimensions" if the size changes.
 The request may be in any language (e.g. Turkish). Return the full JSON plan again."""
 
 
-def edit_plan(prompt: str, plan: dict, edit_request: str, model: str = DEV_MODEL,
-              max_attempts: int = 2) -> dict:
-    """Apply a user's edit request ("make the table longer") to an existing plan.
+def rewrite_plan(prompt: str, plan: dict, edit_request: str, model: str = DEV_MODEL,
+                 max_attempts: int = 2) -> dict:
+    """Fallback edit: the Planner rewrites the whole plan (for adding/removing parts).
 
-    The Planner gets the current plan and only the change, so the rest of the object stays as it was.
     Returns {"plan": dict, "problems": [...], "llm_calls": n}; on failure the old plan is returned.
     """
     messages = [{"role": "system", "content": PLANNER_PROMPT},
                 {"role": "user", "content": f"Plan: {prompt}"},
                 {"role": "assistant", "content": json.dumps(plan)},
-                {"role": "user", "content": EDIT_INSTRUCTIONS.format(edit=edit_request)}]
+                {"role": "user", "content": REWRITE_INSTRUCTIONS.format(edit=edit_request)}]
     new_plan, problems, calls = None, ["not edited yet"], 0
     for _ in range(max_attempts):
         reply = chat(messages, model=model, max_tokens=4000)

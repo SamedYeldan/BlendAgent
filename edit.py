@@ -35,7 +35,7 @@ def run_edit(source: str, request: str, no_critic: bool = False) -> dict:
     base = load_result(source)
     reset_usage()
     result = run_pipeline(base["prompt"], use_critic=not no_critic, initial_plan=base["plan"],
-                          edit_request=request,
+                          edit_request=request, initial_renders=base.get("renders"),
                           **({"model": base["model"]} if base.get("model") else {}),
                           **({"planner_model": base["planner_model"]} if base.get("planner_model") else {}))
     result.update(parent=base["_path"], version=base.get("version", 1) + 1,
