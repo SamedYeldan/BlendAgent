@@ -57,6 +57,7 @@ back.name = "Chair_Backrest"
 back.dimensions = (panel_w, 0.018, panel_h)
 bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
 bpy.ops.object.mode_set(mode="EDIT")
+bpy.ops.mesh.select_all(action="SELECT")        # subdivide only acts on selected geometry
 bpy.ops.mesh.subdivide(number_cuts=12)
 bpy.ops.object.mode_set(mode="OBJECT")
 for v in back.data.vertices:
