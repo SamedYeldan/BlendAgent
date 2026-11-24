@@ -29,6 +29,21 @@ TPM_LIMIT = int(os.environ.get("GROQ_TPM_LIMIT", 7800))
 
 _client: Groq | None = None
 
+# Running token count of all Groq calls in this process (reported per test).
+USAGE = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+
+
+def _count(resp) -> None:
+    u = getattr(resp, "usage", None)
+    USAGE["calls"] += 1
+    for k in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        USAGE[k] += getattr(u, k, 0) or 0
+
+
+def reset_usage() -> None:
+    for k in USAGE:
+        USAGE[k] = 0
+
 
 def get_client() -> Groq:
     global _client
@@ -53,6 +68,7 @@ def chat(messages: list[dict], model: str = DEV_MODEL, temperature: float = 0.2,
                 model=model, messages=messages, temperature=temperature,
                 max_tokens=max_tokens, reasoning_effort=reasoning_effort,
             )
+            _count(resp)
             return resp.choices[0].message.content or ""
         except RateLimitError as e:
             if attempt == retries:
@@ -61,3 +77,25 @@ def chat(messages: list[dict], model: str = DEV_MODEL, temperature: float = 0.2,
             print(f"  (Groq rate limit, waiting {wait:.0f}s)", flush=True)
             time.sleep(wait)
     return ""
+
+
+def chat_tools(messages: list[dict], tools: list[dict], model: str = DEV_MODEL, temperature: float = 0.2,
+               max_tokens: int = 4000, reasoning_effort: str = "low", retries: int = 4):
+    """One native tool-calling turn. Returns the assistant message (with .tool_calls / .content)."""
+    est_input = (sum(len(m["content"]) for m in messages) + len(str(tools))) // 4 + 50
+    max_tokens = max(1500, min(max_tokens, TPM_LIMIT - est_input))
+    for attempt in range(retries + 1):
+        try:
+            resp = get_client().chat.completions.create(
+                model=model, messages=messages, tools=tools, tool_choice="required",
+                temperature=temperature, max_tokens=max_tokens, reasoning_effort=reasoning_effort,
+            )
+            _count(resp)
+            return resp.choices[0].message
+        except RateLimitError as e:
+            if attempt == retries:
+                raise
+            wait = float(e.response.headers.get("retry-after", 20)) + 1
+            print(f"  (Groq rate limit, waiting {wait:.0f}s)", flush=True)
+            time.sleep(wait)
+    return None

@@ -22,6 +22,7 @@ from langgraph.graph import END, StateGraph
 
 from blendagent.agents.critic import critique
 from blendagent.agents.plan_compiler import compile_plan
+from blendagent.agents.react_coder import describe_failure, react_fix
 from blendagent.agents.planner import make_plan, plan_to_text, revise_plan
 from blendagent.codegen import HELPERS_PROMPT, SYSTEM_PROMPT, extract_code
 from blendagent.llm import DEV_MODEL, FINAL_MODEL, chat
@@ -163,6 +164,26 @@ def write_code(state: State) -> State:
     return out
 
 
+def react_node(state: State) -> State:
+    """Compiled script failed a check: the ReAct Coder repairs it (its own run_code loop, max 6 steps)."""
+    r, v = state["result"], state["validation"]
+    errors = [i for i in v["issues"] if i["severity"] == "error"]
+    out = react_fix(state["prompt"], state.get("plan_text"), state.get("plan"), state["code"],
+                    describe_failure(r, errors), r["objects"], model=state.get("model", DEV_MODEL),
+                    escalation_model=(state.get("escalation_model") or FINAL_MODEL)
+                    if state.get("allow_escalation", True) else None)
+    new = {"code": out["code"], "attempt": state["attempt"] + 1, "review": None,
+           "llm_calls": state.get("llm_calls", 0) + out["llm_calls"],
+           "escalations": state.get("escalations", 0) + int(out["escalated"])}
+    if out["result"] is not None:   # the agent ran code at least once
+        new["result"], new["validation"] = out["result"], out["validation"]
+    res, val = new.get("result", r), new.get("validation", v)
+    new["history"] = _log(state, step="react", attempt=new["attempt"], fixed=out["fixed"], steps=out["steps"],
+                          trace=out["trace"], executed=res["success"], valid=val["ok"], out_dir=res["out_dir"],
+                          issues=[i["check"] for i in val["issues"] if i["severity"] == "error"])
+    return new
+
+
 def execute(state: State) -> State:
     return {"result": execute_script(state["code"], run_name=f"{state['prompt']}_try{state['attempt']}")}
 
@@ -203,7 +224,18 @@ def _can_retry(state: State) -> bool:
 
 def after_validate(state: State) -> str:
     if not (state["result"]["success"] and state["validation"]["ok"]):
-        return "write_code" if _can_retry(state) else END
+        if not _can_retry(state):
+            return END
+        # Planned (compiled) scripts are repaired by the ReAct Coder; the plain "coder" method keeps the old loop.
+        return "react" if state.get("plan") else "write_code"
+    if state.get("use_critic") and state.get("critic_rounds", 0) < state.get("max_critic_rounds", 2):
+        return "critic"
+    return END
+
+
+def after_react(state: State) -> str:
+    if not (state["result"]["success"] and state["validation"]["ok"]):
+        return END     # the agent already used its step budget
     if state.get("use_critic") and state.get("critic_rounds", 0) < state.get("max_critic_rounds", 2):
         return "critic"
     return END
@@ -235,8 +267,10 @@ def build_graph(use_planner: bool, use_rag: bool = False):
         g.add_edge("replan", "write_code")
     g.add_edge("write_code", "execute")
     g.add_edge("execute", "validate")
+    g.add_node("react", react_node)
     g.add_conditional_edges("validate", after_validate,
-                            {"write_code": "write_code", "critic": "critic", END: END})
+                            {"write_code": "write_code", "react": "react", "critic": "critic", END: END})
+    g.add_conditional_edges("react", after_react, {"critic": "critic", END: END})
     routes = {"write_code": "write_code", END: END}
     if use_planner:
         routes["replan"] = "replan"
