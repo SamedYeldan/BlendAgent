@@ -166,7 +166,13 @@ def main():
     with open(args.script, "r", encoding="utf-8") as f:
         code = f.read()
     try:
-        exec(compile(code, "generated_script.py", "exec"), {"__name__": "__main__", "bpy": bpy})
+        env = {"__name__": "__main__", "bpy": bpy}
+        # Predefine the helper functions box(), lathe(), tube() (see bpy_helpers.py).
+        helpers = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bpy_helpers.py")
+        with open(helpers, "r", encoding="utf-8") as hf:
+            exec(compile(hf.read(), "bpy_helpers.py", "exec"), env)
+        env["__name__"] = "__main__"
+        exec(compile(code, "generated_script.py", "exec"), env)
         result["success"] = True
     except Exception:
         result["error"] = traceback.format_exc(limit=5)

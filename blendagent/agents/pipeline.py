@@ -22,7 +22,7 @@ from langgraph.graph import END, StateGraph
 
 from blendagent.agents.critic import critique
 from blendagent.agents.planner import make_plan, plan_to_text, revise_plan
-from blendagent.codegen import SYSTEM_PROMPT, extract_code
+from blendagent.codegen import HELPERS_PROMPT, SYSTEM_PROMPT, extract_code
 from blendagent.llm import DEV_MODEL, chat
 from blendagent.rag.store import retrieve
 from blendagent.tools.executor import execute_script
@@ -120,12 +120,13 @@ def write_code(state: State) -> State:
     request = f"Create: {state['prompt']}"
     if state.get("plan_text"):
         request += ("\n\nFollow this part plan exactly. Create one object per part, named exactly as in "
-                    "the plan, with these dimensions and center locations:\n" + state["plan_text"])
+                    "the plan (for lathe/tube parts make exactly the given helper call):\n" + state["plan_text"])
     if state.get("examples"):
         request += ("\n\nReference material from a library of TESTED Blender scripts. Reuse the techniques "
                     "(helpers, rotations, boolean cavity, placement maths) but build what is asked:\n\n"
                     + _examples_text(state["examples"], full_code=not state.get("code")))
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": request}]
+    # Agents get the helper-function tools (box/lathe/tube); the single-shot baseline does not.
+    messages = [{"role": "system", "content": SYSTEM_PROMPT + HELPERS_PROMPT}, {"role": "user", "content": request}]
     if state.get("code"):
         # Keep context short: only the last attempt + its feedback, not the whole history.
         messages += [{"role": "assistant", "content": f"```python\n{state['code']}\n```"},

@@ -21,6 +21,19 @@ Rules:
 - Return only the code in a single ```python block, no explanation."""
 
 
+HELPERS_PROMPT = """
+Predefined helper functions (already defined in the script environment - call them, do NOT redefine or import them):
+- box(name, size, center, bevel=0.0, rotation=(0, 0, 0)) -> object. Box with EXACT size (x, y, z) centred at center;
+  bevel > 0 rounds the edges (e.g. 0.01).
+- lathe(name, profile, location=(0, 0, 0), thickness=0.0) -> object. Revolves a list of (radius, z) points around
+  the vertical axis at location (potter's wheel): vases, bottles, cups, bowls, lamp shades, round bodies.
+  Solid: profile starts and ends at radius 0. Open hollow vessel: outer wall line only + thickness (e.g. 0.004).
+- tube(name, points, radius) -> object. Round pipe along a smooth curve through world points: handles, hooks,
+  arms, bent stems, pipes; radius may be a list (one per point) for a taper.
+When the part plan says lathe(...) or tube(...) for a part, call exactly that helper with those values.
+Other primitives: use box() for boxes and bpy.ops.mesh.primitive_*_add for cylinders, spheres, cones, tori."""
+
+
 def extract_code(text: str) -> str:
     # Closing fence is optional: a long reply can be cut off before it.
     m = re.search(r"```(?:python)?[ \t]*\n(.*?)(?:```|\Z)", text, re.DOTALL)

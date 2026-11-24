@@ -14,22 +14,36 @@ import re
 from blendagent.llm import DEV_MODEL, chat
 from blendagent.tools.validator import lookup_category
 
-PLANNER_PROMPT = """You are a 3D modeling planner. Break the requested object into simple parts
-that can be built from Blender primitives (cube, cylinder, sphere, cone, torus).
+PLANNER_PROMPT = """You are a 3D modeling planner. Break the requested object into parts.
+
+Part types ("primitive"):
+- "cube", "cylinder", "sphere", "cone", "torus": give "dimensions" [x, y, z] (full size in metres) and the
+  CENTER "location" [x, y, z], so bottom z = location.z - dimensions.z / 2.
+- "lathe": a ROUND part made by revolving a side outline around a vertical axis (vases, bottles, cups,
+  glasses, bowls, pots, lamp shades, vase-like bodies, table pedestals, knobs). Give "base_xy" [x, y] of the
+  axis and "profile": a list of [radius, z] points in world z from the bottom up (6-12 points where the outline
+  curves). Solid part: start and end the profile at radius 0. Open hollow vessel (cup, bowl, vase opening):
+  give only the outer wall line starting at radius 0 at the bottom and ending at the rim, and add
+  "thickness" (wall, e.g. 0.004). Prefer ONE lathe part over stacking cylinders/cones/spheres.
+- "curve": a bent round pipe (handles, hooks, arms, bent stems, pipes, rails). Give "points" (3-5 world
+  [x, y, z] points along it) and "radius". A handle's first and last points must touch/enter the body.
 
 Coordinate rules: metres, Z is up, the floor is z = 0, the object is centred at x = 0, y = 0.
-"front" of the object faces -Y. Use realistic real-world sizes.
-For every part give its CENTER location and its full dimensions (x, y, z size in metres),
-so that bottom z = location.z - dimensions.z / 2. Parts that touch must really touch
+"front" of the object faces -Y. Use realistic real-world sizes. Parts that touch must really touch
 (e.g. a leg top z equals the seat bottom z). Things resting on the floor have bottom z = 0.
 
-Return ONLY a JSON object, no text around it:
+Return ONLY a JSON object, no text around it, e.g. for a watering can:
 {
-  "object": "<short name>",
-  "overall_dimensions": [x, y, z],
+  "object": "WateringCan",
+  "overall_dimensions": [0.42, 0.2, 0.3],
   "parts": [
-    {"name": "Seat", "primitive": "cube", "dimensions": [0.45, 0.45, 0.04],
-     "location": [0, 0, 0.43], "supported_by": "Leg_FL", "notes": "flat board"}
+    {"name": "Body", "primitive": "lathe", "base_xy": [0, 0],
+     "profile": [[0, 0], [0.09, 0], [0.1, 0.02], [0.1, 0.18], [0.085, 0.21], [0.05, 0.22], [0, 0.22]],
+     "supported_by": "floor", "notes": "closed round tank"},
+    {"name": "Spout", "primitive": "curve", "points": [[0.08, 0, 0.05], [0.18, 0, 0.12], [0.26, 0, 0.25]],
+     "radius": [0.018, 0.012, 0.01], "supported_by": "Body", "notes": "starts inside the body wall"},
+    {"name": "Handle", "primitive": "curve", "points": [[-0.06, 0, 0.21], [-0.02, 0, 0.3], [0.06, 0, 0.21]],
+     "radius": 0.012, "supported_by": "Body", "notes": "arch over the top, ends inside the body"}
   ]
 }
 A leg that holds up a seat or top ends at that part's bottom; it does not pass through it
@@ -44,6 +58,31 @@ def _extract_json(text: str) -> dict:
     if not m:
         raise ValueError("Planner returned no JSON")
     return json.loads(m.group(0))
+
+
+def normalize_plan(plan: dict) -> dict:
+    """Fill "dimensions" and centre "location" for lathe/curve parts from their profile/points, so every
+    part can be checked the same way (support, overlap, validator plan match)."""
+    for p in plan.get("parts", []):
+        prim = p.get("primitive", "cube")
+        try:
+            if prim == "lathe" and p.get("profile"):
+                bx, by = (p.get("base_xy") or p.get("location") or [0, 0])[:2]
+                r = max(abs(float(q[0])) for q in p["profile"])
+                zs = [float(q[1]) for q in p["profile"]]
+                p["base_xy"] = [bx, by]
+                p["dimensions"] = [2 * r, 2 * r, max(zs) - min(zs)]
+                p["location"] = [bx, by, (max(zs) + min(zs)) / 2]
+            elif prim == "curve" and p.get("points"):
+                rad = float(p.get("radius", 0.01))
+                pts = [[float(c) for c in q] for q in p["points"]]
+                mn = [min(q[i] for q in pts) - rad for i in range(3)]
+                mx = [max(q[i] for q in pts) + rad for i in range(3)]
+                p["dimensions"] = [mx[i] - mn[i] for i in range(3)]
+                p["location"] = [(mx[i] + mn[i]) / 2 for i in range(3)]
+        except (TypeError, ValueError, IndexError):
+            pass                                  # check_plan reports the malformed part
+    return plan
 
 
 def _bottom_top(p):
@@ -78,6 +117,7 @@ def _overlap(a, b):
 def check_plan(plan: dict, prompt: str | None = None) -> list[str]:
     """Cheap consistency checks on the plan itself (before any code is written)."""
     problems = []
+    normalize_plan(plan)
     # Overall height must match what the validator expects for known objects,
     # otherwise the Coder gets contradictory feedback later.
     key, spec = lookup_category(prompt)
@@ -94,7 +134,8 @@ def check_plan(plan: dict, prompt: str | None = None) -> list[str]:
         return ["The plan has no parts."]
     for p in parts.values():
         if len(p.get("dimensions", [])) != 3 or len(p.get("location", [])) != 3:
-            problems.append(f"Part '{p['name']}' needs 3 dimensions and 3 location values.")
+            problems.append(f"Part '{p['name']}' needs 3 dimensions and 3 location values "
+                            "(or a valid profile for lathe / points for curve).")
             continue
         bottom, top = _bottom_top(p)
         sup = p.get("supported_by", "floor")
@@ -117,6 +158,8 @@ def check_plan(plan: dict, prompt: str | None = None) -> list[str]:
             pa, pb = parts[a], parts[b]
             if pa.get("supported_by") == b or pb.get("supported_by") == a:
                 continue
+            if "curve" in (pa.get("primitive"), pb.get("primitive")):
+                continue                          # a curve's bounding box is mostly empty space
             ov, small = _overlap(pa, pb), min(_vol(pa), _vol(pb))
             if ov > 0.2 * small:
                 problems.append(f"'{a}' and '{b}' overlap by {100 * ov / small:.0f}% of the smaller part; "
@@ -154,11 +197,20 @@ def make_plan(prompt: str, model: str = DEV_MODEL, max_attempts: int = 3,
 
 def plan_to_text(plan: dict) -> str:
     """Compact plan description to put into the Coder's prompt."""
-    lines = [f"Object: {plan.get('object')}  overall size {plan.get('overall_dimensions')} m",
-             "name | primitive | dimensions (x,y,z) | center location (x,y,z) | rests on | notes"]
+    lines = [f"Object: {plan.get('object')}  overall size {plan.get('overall_dimensions')} m"]
     for p in plan.get("parts", []):
-        lines.append(f"{p['name']} | {p.get('primitive', 'cube')} | {p['dimensions']} | {p['location']} | "
-                     f"{p.get('supported_by', 'floor')} | {p.get('notes', '')}")
+        prim = p.get("primitive", "cube")
+        sup, notes = p.get("supported_by", "floor"), p.get("notes", "")
+        if prim == "lathe":
+            lines.append(f"- {p['name']}: lathe(name='{p['name']}', profile={p.get('profile')}, "
+                         f"location=({p.get('base_xy', [0, 0])[0]}, {p.get('base_xy', [0, 0])[1]}, 0), "
+                         f"thickness={p.get('thickness', 0)}) | rests on {sup} | {notes}")
+        elif prim == "curve":
+            lines.append(f"- {p['name']}: tube(name='{p['name']}', points={p.get('points')}, "
+                         f"radius={p.get('radius')}) | rests on {sup} | {notes}")
+        else:
+            lines.append(f"- {p['name']}: {prim}, dimensions {p.get('dimensions')}, center {p.get('location')} "
+                         f"| rests on {sup} | {notes}")
     return "\n".join(lines)
 
 
