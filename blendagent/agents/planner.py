@@ -118,8 +118,11 @@ def check_shapes(plan: dict, prompt: str | None) -> list[str]:
     text = (prompt or "").lower()
     if any(w in text for w in HOLLOW_WORDS):
         main = max(lathes, key=lambda p: p["dimensions"][0] * p["dimensions"][2], default=None)
+        last = main["profile"][-1] if main is not None else None
+        if main is not None and main.get("thickness") and float(last[0]) < 1e-6:
+            problems.append(f"'{main['name']}' has a thickness but its profile goes back to the axis at the top, which "
+                            "closes the opening: end the profile at the rim (last point = rim radius, rim height).")
         if main is not None and not main.get("thickness"):
-            last = main["profile"][-1]
             if float(last[0]) < 1e-6:
                 problems.append(f"'{main['name']}' should be an OPEN hollow vessel: end its profile at the rim "
                                 "(not back on the axis) and add \"thickness\": 0.004.")
@@ -145,6 +148,13 @@ def check_shapes(plan: dict, prompt: str | None) -> list[str]:
                 where = f"{r:.3f}" if r is not None else "outside the body's height range"
                 problems.append(f"'{p['name']}' end point {q} is not attached to '{sup['name']}' (body radius "
                                 f"there: {where}); move it onto or slightly into the body surface.")
+        pts = [[float(c) for c in q] for q in p["points"]]
+        seg = min(math.dist(a, b) for a, b in zip(pts, pts[1:]))
+        r0 = p.get("radius", 0.01)
+        rad = max(r0) if isinstance(r0, (list, tuple)) else float(r0)
+        if rad > 0.35 * seg:
+            problems.append(f"'{p['name']}' is too thick for its bends (radius {rad} vs point spacing {seg:.3f}): "
+                            f"use radius <= {0.35 * seg:.3f} or spread the points, otherwise the tube folds into a knot.")
         mids = p["points"][1:-1]
         if mids and all((_profile_radius(sup, float(q[2])) or 0) > radial(q) for q in mids):
             problems.append(f"'{p['name']}' runs INSIDE '{sup['name']}': its middle points must stick out "
@@ -200,6 +210,11 @@ def check_plan(plan: dict, prompt: str | None = None) -> list[str]:
     if not parts:
         return ["The plan has no parts."]
     for p in parts.values():
+        dims = p.get("dimensions", [])
+        if len(dims) == 3 and any((not isinstance(d, (int, float))) or d <= 0 for d in dims):
+            problems.append(f"Part '{p['name']}' has dimensions {dims}: every size (x, y, z) must be > 0 metres "
+                            "(for a torus give its full outer size, e.g. [0.07, 0.07, 0.008]).")
+            continue
         if len(p.get("dimensions", [])) != 3 or len(p.get("location", [])) != 3:
             problems.append(f"Part '{p['name']}' needs 3 dimensions and 3 location values "
                             "(or a valid profile for lathe / points for curve).")

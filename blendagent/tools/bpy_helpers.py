@@ -52,7 +52,12 @@ def lathe(name, profile, location=(0.0, 0.0, 0.0), thickness=0.0, steps=48):
     location: (x, y, z) of the axis bottom.
     Use 6-12 points along curved parts of the outline (e.g. a belly or a neck) for a smooth silhouette.
     """
-    verts = [(float(r), 0.0, float(z)) for r, z in profile]
+    profile = [(float(r), float(z)) for r, z in profile]
+    if thickness:
+        # An open vessel must not be closed at the top: drop trailing points that return to the axis.
+        while len(profile) > 2 and profile[-1][0] < 1e-6:
+            profile.pop()
+    verts = [(r, 0.0, z) for r, z in profile]
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(verts, [(i, i + 1) for i in range(len(verts) - 1)], [])
     obj = _link(bpy.data.objects.new(name, mesh))
