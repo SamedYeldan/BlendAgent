@@ -47,7 +47,12 @@ signatures for this), Streamlit UI, final benchmark with `openai/gpt-oss-120b`.
   must run in Blender and pass the validator. Docstring format: `TITLE:`, `TAGS:`, `NOTES:`.
   Examples use smooth techniques (bevel, lathe/screw, curves, subdivision, shade smooth by angle),
   because Samed wants smooth results, not raw boxes.
-- Benchmark must include objects **not** in `knowledge/` (e.g. vase, stool) to test transfer.
+- Goal of the outputs: **single ready-to-use assets** for someone building a (natural/game) environment,
+  not whole scenes. Asset conventions in `knowledge/`: pivot = base centre at (0, 0, 0) (parts parented
+  to an Empty named after the asset), sits on z = 0, scale applied, real-world size in metres,
+  descriptive part names, moderate polygon count, `SEED` for variation in organic assets.
+- Benchmark must include objects **not** in `knowledge/` to test transfer. Held-out test objects
+  (never add them to `knowledge/`): **vase, stool, tea glass, cactus, mailbox**.
 - Validation of baseline/coder is measured only, never fed back (fair comparison).
 
 ## Environment
