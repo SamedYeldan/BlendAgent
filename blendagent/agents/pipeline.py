@@ -23,7 +23,7 @@ from langgraph.graph import END, StateGraph
 from blendagent.agents.critic import critique
 from blendagent.agents.planner import make_plan, plan_to_text, revise_plan
 from blendagent.codegen import HELPERS_PROMPT, SYSTEM_PROMPT, extract_code
-from blendagent.llm import DEV_MODEL, chat
+from blendagent.llm import DEV_MODEL, FINAL_MODEL, chat
 from blendagent.rag.store import retrieve
 from blendagent.tools.executor import execute_script
 from blendagent.tools.validator import format_issues, validate_scene
@@ -31,7 +31,8 @@ from blendagent.tools.validator import format_issues, validate_scene
 
 class State(TypedDict, total=False):
     prompt: str
-    model: str
+    model: str            # Coder model
+    planner_model: str    # Planner model (may be stronger: planning is few calls, coding is many)
     use_planner: bool
     use_critic: bool
     use_rag: bool
@@ -106,7 +107,7 @@ def retrieve_node(state: State) -> State:
 
 def plan_node(state: State) -> State:
     hints = _examples_text(state.get("examples") or [], full_code=False) or None
-    out = make_plan(state["prompt"], model=state.get("model", DEV_MODEL), hints=hints)
+    out = make_plan(state["prompt"], model=state.get("planner_model") or state.get("model", DEV_MODEL), hints=hints)
     plan = out["plan"] if out["plan"] and out["plan"].get("parts") else None
     return {"plan": plan, "plan_text": plan_to_text(plan) if plan else None,
             "llm_calls": state.get("llm_calls", 0) + out["llm_calls"],
@@ -160,7 +161,8 @@ def critic_node(state: State) -> State:
 
 def replan_node(state: State) -> State:
     issues = state["review"]["issues"]
-    out = revise_plan(state["prompt"], state["plan"], issues, model=state.get("model", DEV_MODEL))
+    out = revise_plan(state["prompt"], state["plan"], issues,
+                      model=state.get("planner_model") or state.get("model", DEV_MODEL))
     plan = out["plan"] if out["plan"] and out["plan"].get("parts") else state["plan"]
     return {"plan": plan, "plan_text": plan_to_text(plan),
             "llm_calls": state.get("llm_calls", 0) + out["llm_calls"],
@@ -217,19 +219,20 @@ def build_graph(use_planner: bool, use_rag: bool = False):
 
 
 def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, use_critic: bool = True,
+                 planner_model: str | None = FINAL_MODEL,
                  use_rag: bool = True,
                  max_code_attempts: int = 4, max_critic_rounds: int = 2,
                  initial_code: str | None = None, method: str | None = None) -> dict:
     """Run the agent pipeline; returns the final attempt's execute result plus metadata."""
     state: State = {"prompt": prompt, "model": model, "use_planner": use_planner,
-                    "use_critic": use_critic, "use_rag": use_rag, "max_code_attempts": max_code_attempts,
+                    "use_critic": use_critic, "use_rag": use_rag, "planner_model": planner_model, "max_code_attempts": max_code_attempts,
                     "max_critic_rounds": max_critic_rounds}
     if initial_code:
         state["code"] = initial_code
     final = build_graph(use_planner, use_rag).invoke(state, {"recursion_limit": 50})
     result = dict(final["result"])
     result.update({
-        "prompt": prompt, "model": model,
+        "prompt": prompt, "model": model, "planner_model": planner_model if use_planner else None,
         "method": method or ("full" if use_planner and use_critic else "coder"),
         "plan": final.get("plan"), "examples": [e["id"] for e in final.get("examples") or []],
         "validation": final["validation"], "review": final.get("review"),

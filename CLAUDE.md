@@ -42,8 +42,11 @@ signatures for this), Streamlit UI, final benchmark with `openai/gpt-oss-120b`.
 
 ## Decisions
 
-- Models: `gpt-oss-20b` for development, `gpt-oss-120b` only for the final benchmark and only if
-  Samed approves. Gemini Flash for the critic.
+- Models by role (decided 2026-11-24): **Planner = `gpt-oss-120b`** (few calls, needs spatial reasoning;
+  plan quality was the bottleneck), **Coder = `gpt-oss-20b`** (many calls, mostly turns plan lines into helper
+  calls). Gemini Flash for the critic. `run_pipeline(planner_model=...)` switches the Planner model.
+- Agent Coder gets predefined helpers `box()`, `lathe()`, `tube()` (`tools/bpy_helpers.py`, exec'd before every
+  script); the baseline prompt does not mention them. Planner part types include `lathe` and `curve`.
 - RAG holds **tested example scripts for inspiration**, not answers. Every file in `knowledge/`
   must run in Blender and pass the validator. Docstring format: `TITLE:`, `TAGS:`, `NOTES:`.
   Examples use smooth techniques (bevel, lathe/screw, curves, subdivision, shade smooth by angle),
