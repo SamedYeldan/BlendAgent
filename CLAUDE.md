@@ -10,6 +10,7 @@ Benchmarked against a single-shot baseline. **Zero cost**: free tiers only.
   (baseline, `compare.py`, pipeline or planner tests, even a 1-call limit check), say what you
   want to run and roughly how many Groq calls it uses, then wait for a yes.
   Blender-only work, the validator and RAG indexing need no approval.
+  When a Groq test is approved, test only **2 objects**, not the whole list.
 - **Discuss before coding** larger changes: explain the plan first, then build.
 - **Push only with Samed's direct approval** in the chat. Commit locally in small steps freely.
 - Answer in **Turkish**, simple first, details after.
