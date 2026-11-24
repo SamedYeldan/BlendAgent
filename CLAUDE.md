@@ -1,0 +1,72 @@
+# BlendAgent
+
+SE423 Agentic AI course project (Üsküdar University). Text-to-3D in Blender: a multi-agent
+system writes Blender Python (bpy) code from a text prompt, runs it, checks it and fixes it.
+Benchmarked against a single-shot baseline. **Zero cost**: free tiers only.
+
+## Rules from Samed (always follow)
+
+- **Ask before every Groq call.** Groq's free quota is small. Before any run that calls Groq
+  (baseline, `compare.py`, pipeline or planner tests, even a 1-call limit check), say what you
+  want to run and roughly how many Groq calls it uses, then wait for a yes.
+  Blender-only work, the validator and RAG indexing need no approval.
+- **Discuss before coding** larger changes: explain the plan first, then build.
+- **Push only with Samed's direct approval** in the chat. Commit locally in small steps freely.
+- Answer in **Turkish**, simple first, details after.
+- Be honest in results: report failures, randomness (n=1 runs), and what was hand-written.
+
+## Architecture
+
+```
+prompt -> retrieve (RAG) -> Planner -> Coder -> execute (Blender) -> Validator --ok--> Critic --ok--> END
+                                         ^                              |               |
+                                         +------ crash / geometry ------+               |
+                                         +------------ replan (Planner) <---------------+
+```
+
+| Part | File | Model / tech |
+|---|---|---|
+| Executor | `blendagent/tools/executor.py`, `blender_side.py` | `blender -b`; returns success, error, scene JSON, `.blend`, renders front/side/top + iso (512px Workbench) |
+| Geometry validator | `blendagent/tools/validator.py` | rule-based bbox checks (floating, floor, overlap, size, seat/top height, plan match) |
+| Planner | `blendagent/agents/planner.py` | Groq `openai/gpt-oss-20b`; JSON part plan + self-checks; `revise_plan` after critic rejection |
+| Coder | `blendagent/agents/pipeline.py` (`write_code`) | Groq 20B; gets plan, RAG example, feedback |
+| Visual critic | `blendagent/agents/critic.py` | Gemini `gemini-3.5-flash`, falls back to `gemini-3.5-flash-lite` (flash often 503) |
+| RAG | `blendagent/rag/store.py`, `knowledge/*.py` | ChromaDB + local all-MiniLM-L6-v2 embeddings |
+| Graph | `blendagent/agents/pipeline.py` | LangGraph; limits: 4 code attempts, 2 critic rounds |
+| Baseline | `baseline.py` | one Groq call, no feedback |
+| Benchmark | `compare.py` | methods `baseline`, `coder`, `full_norag`, `full`; neutral Gemini judge on every result |
+
+Planned later: MCP server wrapping the tool functions (they are plain Python with clean
+signatures for this), Streamlit UI, final benchmark with `openai/gpt-oss-120b`.
+
+## Decisions
+
+- Models: `gpt-oss-20b` for development, `gpt-oss-120b` only for the final benchmark and only if
+  Samed approves. Gemini Flash for the critic.
+- RAG holds **tested example scripts for inspiration**, not answers. Every file in `knowledge/`
+  must run in Blender and pass the validator. Docstring format: `TITLE:`, `TAGS:`, `NOTES:`.
+  Examples use smooth techniques (bevel, lathe/screw, curves, subdivision, shade smooth by angle),
+  because Samed wants smooth results, not raw boxes.
+- Benchmark must include objects **not** in `knowledge/` (e.g. vase, stool) to test transfer.
+- Validation of baseline/coder is measured only, never fed back (fair comparison).
+
+## Environment
+
+- Repo: `C:\Users\asmed\Desktop\BlendAgent\BlendAgent` (the outer folder is not the repo).
+- Blender 5.2 LTS at `C:\Program Files\Blender Foundation\Blender 5.2\blender.exe`
+  (override with `BLENDER_PATH`). Python 3.13, venv in `.venv`.
+- Keys in `.env` (never commit): `GROQ_API_KEY`, `GEMINI_API_KEY`. See `.env.example`.
+- Run: `.venv\Scripts\python.exe compare.py "a mug" --methods full` (uses Groq: ask first).
+- Outputs go to `outputs/<timestamp>_<name>/` (gitignored); ChromaDB index in `.chroma/` (rebuilt
+  automatically when `knowledge/` changes).
+
+## Gotchas
+
+- Groq free tier: 8000 tokens/minute, and `max_tokens` counts toward it; `llm.chat` shrinks
+  `max_tokens` for long prompts and waits on 429. A daily token cap kicks in after ~3 full
+  4-prompt benchmarks (waits of 4–10 minutes).
+- gpt-oss is a reasoning model: use `reasoning_effort="low"` or answers come back empty/cut off.
+- Common bpy mistakes of the 20B model (now in `codegen.SYSTEM_PROMPT`): cube size vs scale,
+  placing parts from local `bound_box`, torus orientation.
+- The scene starts with no collections; use `bpy.context.scene.collection` to link new objects.
+- PowerShell 5.1 `Out-File -Encoding utf8` writes a BOM, which breaks `.env` parsing.
