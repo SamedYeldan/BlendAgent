@@ -242,7 +242,8 @@ def revise(prompt: str, subject: dict, code: str, problems: list[str], facts: st
         ask = "The model this script builds was checked and has these problems:\n- " + "\n- ".join(problems)
         ask += "\nFix them; keep what was fine."
     user = (_subject_lines(prompt, subject, facts) + f"\n\nCURRENT SCRIPT:\n```python\n{code}\n```\n\n{ask}\n"
-            "Follow the asset conventions (Empty root, stands on z = 0, front -Y). "
+            "Follow the asset conventions (Empty root, stands on z = 0, front -Y). Keep (or add) a realistic "
+            "paint() material on every part (wood kind='wood', fabric kind='fabric', metal kind='metal', glass=True). "
             "Return the COMPLETE script in ONE ```python block.")
     reply = chat([{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}],
                  model=model, max_tokens=6000)
