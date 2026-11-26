@@ -86,7 +86,7 @@ def page() -> None:
         st.session_state.replay_target = run["id"]
         st.session_state.view_run = None
         st.switch_page(st.session_state["pages"]["studio"])
-    if run["has_plan"] and run["valid"] and c2.button("✏️ Düzenle", use_container_width=True):
+    if run["editable"] and run["valid"] and c2.button("✏️ Düzenle", use_container_width=True):
         st.session_state.edit_goto = run["id"]
         st.switch_page(st.session_state["pages"]["edit"])
     render_detail(data.load_result(run["path"]), key=f"hist_{run['id']}")

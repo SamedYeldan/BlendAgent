@@ -62,6 +62,10 @@ def _summary(d: dict, run_dir: Path) -> dict:
         "completion_tokens": usage.get("completion_tokens"), "total_tokens": usage.get("total_tokens"),
         "parts": len((d.get("plan") or {}).get("parts") or []) or len([o for o in d.get("objects", []) if o.get("type") == "MESH"]),
         "has_plan": bool(d.get("plan")), "has_timings": bool(d.get("timings")),
+        "adapted": bool(d.get("adapted")), "reference": d.get("reference"),
+        "english_name": (d.get("subject") or {}).get("english_name"),
+        # editable = the Planner can edit its plan, or the Adaptör can edit its script
+        "editable": bool(d.get("plan")) or bool(d.get("adapted")),
         "errors": errors, "renders": renders, "planner_model": d.get("planner_model"), "model": d.get("model"),
     }
 

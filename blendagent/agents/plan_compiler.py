@@ -33,6 +33,13 @@ def part_code(p: dict) -> list[str]:
         r = p.get("radius", 0.01)
         rad = "[" + ", ".join(_f(x) for x in r) + "]" if isinstance(r, (list, tuple)) else _f(r)
         return [f"tube({n}, {pts}, {rad})"]
+    if prim == "cushion":
+        return [f"soft_box({n}, {_vec(d)}, {_vec(loc)}, roundness={_f(p.get('roundness', 0.25) or 0.25)})"]
+    if prim == "taper":
+        r = float(d[0]) / 2
+        ratio = float(p.get("top_ratio", 0.65) or 0.65)
+        bottom = float(loc[2]) - float(d[2]) / 2
+        return [f"taper({n}, {_f(r)}, {_f(r * ratio)}, {_f(d[2])}, ({_f(loc[0])}, {_f(loc[1])}, {_f(bottom)}))"]
     if prim == "cylinder":
         return [f"bpy.ops.mesh.primitive_cylinder_add(vertices=32, radius=1, depth=1, location={_vec(loc)})",
                 f"o = bpy.context.active_object; o.name = {n}; o.dimensions = {_vec(d)}",

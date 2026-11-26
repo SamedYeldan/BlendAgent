@@ -14,39 +14,50 @@ from dataclasses import dataclass, field
 from ui.data import attempt_info, img_uri
 
 # ---------- layout ----------
-W, H = 132, 74
+W, H = 118, 74
+VB_W, VB_H = 1260, 345
 NODES = {  # id: (x, y, icon, title, subtitle)
-    "rag": (80, 120, "📚", "RAG", "ChromaDB · MiniLM"),
-    "planner": (240, 120, "🧠", "Planner", "gpt-oss-120b"),
-    "compiler": (400, 120, "⚙️", "Compiler", "deterministik"),
-    "blender": (560, 120, "🟧", "Blender", "5.2 · headless"),
-    "validator": (720, 120, "📐", "Validator", "kural tabanlı"),
-    "critic": (880, 120, "👁️", "Critic", "Gemini Flash"),
-    "asset": (1035, 120, "💎", "Asset", ".blend + render"),
-    "coder": (400, 268, "💻", "Coder", "gpt-oss-20b"),
-    "react": (720, 268, "🛠️", "ReAct Coder", "20B → 120B"),
+    "rag": (70, 110, "📚", "RAG", "ChromaDB"),
+    "scout": (210, 110, "🔭", "Scout", "120B · seçim"),
+    "web": (350, 110, "🌐", "Web", "DuckDuckGo"),
+    "planner": (490, 110, "🧠", "Planner", "gpt-oss-120b"),
+    "compiler": (630, 110, "⚙️", "Compiler", "LLM'siz"),
+    "blender": (770, 110, "🟧", "Blender", "5.2 headless"),
+    "validator": (910, 110, "📐", "Validator", "kural tabanlı"),
+    "critic": (1050, 110, "👁️", "Critic", "Gemini Flash"),
+    "asset": (1190, 110, "💎", "Asset", ".blend+render"),
+    "coder": (490, 262, "💻", "Coder", "gpt-oss-20b"),
+    "adapt": (630, 262, "🧬", "Adaptör", "120B · örnekten"),
+    "react": (910, 262, "🛠️", "ReAct", "20B → 120B"),
 }
+
+
+def _straight(a: str, b: str) -> str:
+    return f"M{NODES[a][0] + W / 2:.0f} 110 L{NODES[b][0] - W / 2:.0f} 110"
+
+
 EDGES = {  # (from, to): (svg path, label, label x, label y, loop?)
-    ("rag", "planner"): ("M146 120 L174 120", "", 0, 0, False),
-    ("planner", "compiler"): ("M306 120 L334 120", "", 0, 0, False),
-    ("compiler", "blender"): ("M466 120 L494 120", "", 0, 0, False),
-    ("blender", "validator"): ("M626 120 L654 120", "", 0, 0, False),
-    ("validator", "critic"): ("M786 120 L814 120", "", 0, 0, False),
-    ("critic", "asset"): ("M946 120 L969 120", "", 0, 0, False),
-    ("critic", "planner"): ("M880 83 C880 14, 240 14, 240 83", "replan · critic reddetti", 560, 26, True),
-    ("validator", "asset"): ("M745 83 C790 46, 990 46, 1030 83", "critic kapalı", 905, 50, True),
-    ("validator", "react"): ("M720 157 L720 231", "hata → onar", 726, 200, True),
-    ("react", "critic"): ("M786 268 C860 268, 880 225, 880 157", "onarıldı", 858, 262, True),
-    ("react", "blender"): ("M654 262 C600 262, 560 215, 560 157", "run_code", 572, 238, True),
-    ("validator", "coder"): ("M690 157 C650 318, 500 318, 466 282", "hata → yeniden yaz", 560, 314, True),
-    ("coder", "blender"): ("M466 254 C520 254, 545 205, 545 157", "", 0, 0, True),
-    ("planner", "coder"): ("M240 157 C240 235, 290 268, 334 268", "", 0, 0, True),
+    **{(a, b): (_straight(a, b), "", 0, 0, False) for a, b in [
+        ("rag", "scout"), ("scout", "web"), ("web", "planner"), ("rag", "planner"), ("planner", "compiler"),
+        ("compiler", "blender"), ("blender", "validator"), ("validator", "critic"), ("critic", "asset")]},
+    ("web", "adapt"): ("M350 147 C350 230, 520 262, 571 262", "yakın örnek var", 440, 226, False),
+    ("adapt", "blender"): ("M689 262 C740 262, 758 215, 758 147", "", 0, 0, False),
+    ("critic", "adapt"): ("M1040 147 C1015 332, 700 332, 640 299", "düzelt · critic", 870, 314, True),
+    ("critic", "planner"): ("M1050 73 C1050 8, 490 8, 490 73", "replan · critic reddetti", 770, 24, True),
+    ("validator", "asset"): ("M935 73 C985 42, 1140 42, 1185 73", "critic kapalı", 1060, 48, True),
+    ("validator", "react"): ("M910 147 L910 225", "hata → onar", 916, 196, True),
+    ("react", "critic"): ("M969 262 C1030 262, 1050 215, 1050 147", "onarıldı", 1030, 258, True),
+    ("react", "blender"): ("M851 256 C805 256, 784 215, 784 147", "run_code", 800, 238, True),
+    ("validator", "coder"): ("M885 147 C860 342, 540 342, 500 299", "hata → yeniden yaz", 690, 341, True),
+    ("coder", "blender"): ("M549 250 C600 200, 720 190, 748 147", "", 0, 0, True),
+    ("planner", "coder"): ("M490 147 L490 225", "", 0, 0, True),
 }
 
 
 def view_node(graph_node: str, prev_graph_node: str | None) -> str:
-    return {"retrieve": "rag", "plan": "planner", "edit": "planner", "replan": "planner",
-            "execute": "blender", "validate": "validator", "react": "react", "critic": "critic"}.get(
+    return {"retrieve": "rag", "scout": "scout", "research": "web", "adapt": "adapt", "plan": "planner",
+            "edit": "planner", "replan": "planner", "execute": "blender", "validate": "validator",
+            "react": "react", "critic": "critic"}.get(
         graph_node, "compiler" if prev_graph_node in ("plan", "edit", "replan") else "coder")
 
 
@@ -111,6 +122,29 @@ class PipeState:
                 det = f"anlam: {info['subject'].get('english_name')} · " + det
             icon, title, n["detail"] = "📚", "RAG benzer örnek buldu", (hits[0][0][:16] if hits else "boş")
             kind = "good" if hits else "warn"
+        elif node == "scout":
+            name, ref = info.get("english_name") or "?", info.get("reference")
+            icon, title = "🔭", f"Scout: “{name}”"
+            det = (f"başlangıç: {ref} · " if ref else "kütüphanede yakın örnek yok → sıfırdan plan · ") + \
+                  ", ".join(info.get("features") or [])[:110]
+            n["detail"] = (ref or "örnek yok")[:18]
+            kind = "good" if ref else "warn"
+        elif node == "research":
+            chars, src = info.get("chars", 0), info.get("sources") or []
+            icon, title = "🌐", "Web’den gerçek ölçüler arandı"
+            det = f"{len(src)} kaynak · {chars} karakter bilgi" if chars else "sonuç alınamadı, bilgisiz devam"
+            n["detail"] = f"{len(src)} kaynak" if chars else "sonuç yok"
+            kind = "good" if chars else "warn"
+        elif node == "adapt":
+            mode = info.get("mode")
+            self.attempt = info.get("attempt") or self.attempt + 1
+            icon = {"adapt": "🧬", "revise": "🔁", "edit": "✏️"}.get(mode, "🧬")
+            title = {"adapt": f"Adaptör test edilmiş “{info.get('reference')}” kodunu uyarladı",
+                     "revise": "Adaptör kodu geri bildirime göre düzeltti",
+                     "edit": f"Adaptör düzenledi: “{info.get('request') or ''}”"}.get(mode, "Adaptör")
+            det = f"gpt-oss-120b · deneme #{self.attempt}"
+            n["detail"] = {"adapt": "uyarlandı", "revise": "düzeltildi", "edit": "düzenlendi"}.get(mode, "")
+            kind = "warn" if mode == "revise" else "good"
         elif node in ("plan", "replan"):
             parts = info.get("parts", 0)
             icon = "🧠" if node == "plan" else "🔁"
@@ -219,7 +253,7 @@ def _esc(s) -> str:
 
 
 def svg(state: PipeState) -> str:
-    out = ['<div class="ba-pipe"><svg viewBox="0 0 1110 330" xmlns="http://www.w3.org/2000/svg">',
+    out = [f'<div class="ba-pipe"><svg viewBox="0 0 {VB_W} {VB_H}" xmlns="http://www.w3.org/2000/svg">',
            '<defs><linearGradient id="gEdge" x1="0" x2="1"><stop offset="0" stop-color="#a78bfa"/>'
            '<stop offset="1" stop-color="#22d3ee"/></linearGradient>'
            '<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3" result="b"/>'
@@ -251,20 +285,20 @@ def svg(state: PipeState) -> str:
         out.append(f'<g class="node {st_}" transform="translate({x - W / 2},{y - H / 2})"><g class="inner{pop}">')
         out.append(f'<rect class="ring" width="{W}" height="{H}" rx="16"/>')
         out.append(f'<rect class="box" width="{W}" height="{H}" rx="16"/>')
-        out.append(f'<text x="12" y="27" class="icon">{icon}</text>')
-        out.append(f'<text x="38" y="26" class="t-title">{_esc(title)}</text>')
-        out.append(f'<text x="12" y="45" class="t-sub">{_esc(sub)}</text>')
-        out.append(f'<text x="12" y="63" class="t-detail">{_esc(detail[:24])}</text>')
+        out.append(f'<text x="10" y="27" class="icon">{icon}</text>')
+        out.append(f'<text x="35" y="26" class="t-title">{_esc(title)}</text>')
+        out.append(f'<text x="10" y="45" class="t-sub">{_esc(sub)}</text>')
+        out.append(f'<text x="10" y="63" class="t-detail">{_esc(detail[:15 if n["count"] > 1 else 21])}</text>')
         if st_ == "active":
-            out.append(f'<circle class="spin" cx="{W - 16}" cy="16" r="8"/>')
+            out.append(f'<circle class="spin" cx="{W - 14}" cy="15" r="7"/>')
         elif st_ in ("done", "fail", "warn"):
             col = {"done": "#0ca30c", "fail": "#d03b3b", "warn": "#fab219"}[st_]
             sym = {"done": "✓", "fail": "✕", "warn": "!"}[st_]
-            out.append(f'<circle cx="{W - 16}" cy="16" r="9" fill="{col}"/>'
-                       f'<text x="{W - 16}" y="20" text-anchor="middle" class="badge" fill="{"#111" if st_ == "warn" else "#fff"}">{sym}</text>')
-        if n["count"] > 1:
-            out.append(f'<rect x="{W - 46}" y="7" width="22" height="17" rx="8" fill="#2a2d48"/>'
-                       f'<text x="{W - 35}" y="19.5" text-anchor="middle" class="badge" fill="#c4b5fd">×{n["count"]}</text>')
+            out.append(f'<circle cx="{W - 14}" cy="15" r="8" fill="{col}"/>'
+                       f'<text x="{W - 14}" y="19" text-anchor="middle" class="badge" fill="{"#111" if st_ == "warn" else "#fff"}">{sym}</text>')
+        if n["count"] > 1:   # visit count, bottom-right corner (the title row has no room)
+            out.append(f'<rect x="{W - 30}" y="{H - 20}" width="24" height="15" rx="7" fill="#2a2d48"/>'
+                       f'<text x="{W - 18}" y="{H - 9}" text-anchor="middle" class="badge" fill="#c4b5fd">×{n["count"]}</text>')
         out.append("</g></g>")
     out.append("</svg></div>")
     return "".join(out)
@@ -310,7 +344,7 @@ def film_html(state: PipeState) -> str:
 
 
 # ---------- replay of saved runs ----------
-EST = {"retrieve": 0.6, "plan": 6.0, "edit": 3.0, "replan": 5.0, "compile": 0.1, "llm": 8.0,
+EST = {"retrieve": 0.6, "scout": 5.0, "research": 6.0, "adapt": 12.0, "plan": 6.0, "edit": 3.0, "replan": 5.0, "compile": 0.1, "llm": 8.0,
        "validate": 0.05, "critic": 6.0}
 
 
@@ -319,12 +353,12 @@ def replay_events(result: dict) -> list[dict]:
     seq: list[tuple[str, dict]] = []
     for h in result.get("history") or []:
         s = h.get("step")
-        if s == "retrieve" or s in ("plan", "edit", "replan", "react", "critic"):
+        if s in ("retrieve", "scout", "research", "adapt", "plan", "edit", "replan", "react", "critic"):
             seq.append((s, h))
         elif s in ("compile", "escalate"):
             seq.append(("write_code", h))
         elif s == "code":
-            if not seq or seq[-1][0] != "write_code":
+            if not seq or seq[-1][0] not in ("write_code", "adapt"):
                 seq.append(("write_code", {"step": "llm", "attempt": h.get("attempt"), "model": result.get("model")}))
             seq.append(("execute", h))
             seq.append(("validate", h))
@@ -335,7 +369,8 @@ def replay_events(result: dict) -> list[dict]:
         if exact:
             secs, groq = timings[i]["seconds"], timings[i]["groq"]
         else:   # old runs: no timings saved -> estimated seconds, Groq calls counted from the history
-            calls = {"plan": 1, "edit": 1, "replan": 1, "react": info.get("steps") or 1}.get(node, 0)
+            calls = {"plan": 1, "edit": 1, "replan": 1, "scout": 1, "adapt": 1,
+                     "react": info.get("steps") or 1}.get(node, 0)
             if node == "write_code" and info.get("step") != "compile":
                 calls = 1
             groq = {"calls": calls}

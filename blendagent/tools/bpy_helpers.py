@@ -93,4 +93,31 @@ def tube(name, points, radius):
     return bpy.context.active_object
 
 
-HELPER_NAMES = ("box", "lathe", "tube")
+HELPER_NAMES = ("box", "lathe", "tube", "soft_box", "taper")
+
+
+def soft_box(name, size, center, roundness=0.25, rotation=(0.0, 0.0, 0.0)):
+    """Puffy rounded box (cushions, mattresses, padded armrests, upholstered seats): bevel + subdivision,
+    keeps roughly the given size. roundness 0.1 (firm) .. 0.4 (very puffy)."""
+    obj = box(name, size, center, bevel=max(min(size) * roundness, 0.002), rotation=rotation)
+    m = obj.modifiers.new("Soft", "SUBSURF")
+    m.levels = 2
+    _activate(obj)
+    bpy.ops.object.modifier_apply(modifier=m.name)
+    bpy.ops.object.shade_smooth()
+    return obj
+
+
+def taper(name, bottom_radius, top_radius, height, location, vertices=32):
+    """Round tapered post standing on `location` (x, y, bottom z): table/chair/sofa legs, lamp stems,
+    pedestals. Bevelled ends so it does not look like a raw cylinder."""
+    x, y, z = location
+    bpy.ops.mesh.primitive_cone_add(vertices=vertices, radius1=bottom_radius, radius2=top_radius, depth=height,
+                                    location=(x, y, z + height / 2))
+    obj = bpy.context.active_object
+    obj.name = name
+    m = obj.modifiers.new("Bevel", "BEVEL")
+    m.width, m.segments, m.limit_method = min(bottom_radius, top_radius) * 0.3, 2, "ANGLE"
+    bpy.ops.object.modifier_apply(modifier=m.name)
+    bpy.ops.object.shade_smooth_by_angle(angle=math.radians(40))
+    return obj

@@ -41,6 +41,7 @@ def _call_with_timeout(fn, timeout, **kwargs):
 
 # Tried in order; on quota / availability errors we fall back to the next one.
 DEFAULT_MODELS = ["gemini-3.5-flash", "gemini-3.5-flash-lite"]
+APPROVE_SCORE = 8   # raised from 7: "valid but crude" results were approved before
 
 CRITIC_PROMPT = """You are a strict 3D modeling reviewer. The user asked for: "{prompt}".{subject}
 You see three orthographic Blender renders of the result: FRONT (from the front, X to the right,
@@ -61,7 +62,9 @@ Return ONLY JSON:
 {{"identified_as": "what you see", "matches_request": true/false, "approved": true/false, "score": 1-10,
 "issues": ["short concrete problem + how to fix it", ...]}}
 If matches_request is false: approved false, score at most 3, and the first issue says what is missing.
-Approve (true) when score >= 7 and no serious structural problem. Max 5 issues."""
+Score like a game-asset art director: 8 = good, believable asset someone would use as is; 6-7 = right object
+but crude or with visible mistakes; 5 or less = wrong or broken. Approve (true) only when score >= 8 and there is
+no serious structural problem. Max 5 issues."""
 
 
 def _client():
@@ -134,6 +137,8 @@ def critique(render_paths: dict, prompt: str, plan_text: str | None = None,
                        "identified_as": data.get("identified_as"),
                        "matches_request": data.get("matches_request"),
                        "model": model}
+                if out["score"] < APPROVE_SCORE:
+                    out["approved"] = False
                 if out["matches_request"] is False:   # enforce the blind check, whatever the score says
                     out["approved"], out["score"] = False, min(out["score"], 3)
                     if not any(str(out["identified_as"] or "?") in i for i in out["issues"]):

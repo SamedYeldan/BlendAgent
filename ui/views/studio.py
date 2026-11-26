@@ -166,7 +166,7 @@ def page() -> None:
             section("Sonuç", "asset")
             render_detail(data.load_result(run["path"]), key=f"studio_{view}")
             c1, c2, _ = st.columns([1.3, 1.3, 4])
-            if run["has_plan"] and c1.button("✏️ Bu nesneyi düzenle", use_container_width=True):
+            if run["editable"] and c1.button("✏️ Bu nesneyi düzenle", use_container_width=True):
                 st.session_state.edit_goto = run["id"]
                 st.switch_page(st.session_state["pages"]["edit"])
             if c2.button("✖ Kapat", use_container_width=True):

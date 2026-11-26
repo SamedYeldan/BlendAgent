@@ -116,7 +116,7 @@ def page() -> None:
          "“Vazoyu uzat”, “kulpu büyüt”… Planner sadece istenen parçaya scale / move / set işlemi uygular; "
          "plan yeniden derlenir, doğrulanır ve critic önceki render’la kıyaslar.")
     runs = data.load_runs()
-    editable = [r for r in runs if r["method"] in EDITABLE and r["has_plan"] and r["valid"]]
+    editable = [r for r in runs if r["method"] in EDITABLE and r["editable"] and r["valid"]]
     if not editable:
         empty("✏️", "Düzenlenebilir (planlı ve geçerli) bir çalışma yok.")
         return

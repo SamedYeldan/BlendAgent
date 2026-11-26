@@ -29,6 +29,7 @@ prompt -> retrieve (RAG) -> Planner -> compile plan / Coder -> execute (Blender)
 |---|---|---|
 | Executor | `blendagent/tools/executor.py`, `blender_side.py` | `blender -b`; returns success, error, scene JSON, `.blend`, renders front/side/top + iso (512px Workbench) |
 | Geometry validator | `blendagent/tools/validator.py` | rule-based bbox checks (floating, floor, overlap, size, seat/top height, plan match) |
+| Scout / research / Adaptör | `blendagent/agents/scout.py` | 120B names the object (English + defining features + size) and picks the closest TESTED `knowledge/` script; DuckDuckGo (`ddgs`, facts only, never code); 120B adapts that script (or revises it after critic/stuck ReAct). No suitable script -> Planner path |
 | Planner | `blendagent/agents/planner.py` | Groq `openai/gpt-oss-20b`; JSON part plan + self-checks; `revise_plan` after critic rejection |
 | Coder | `blendagent/agents/pipeline.py` (`write_code`) | Groq 20B; gets plan, RAG example, feedback |
 | Visual critic | `blendagent/agents/critic.py` | Gemini `gemini-3.5-flash`, falls back to `gemini-3.5-flash-lite` (flash often 503) |
@@ -53,6 +54,13 @@ signatures for this), final benchmark with `openai/gpt-oss-120b`.
   `outputs/_library/` (Blender only, ~3 min).
 
 ## Decisions
+
+- 2026-11-26 (after Samed found chair/sofa/wine-glass results unusable): **adapt from the closest tested example**
+  is the main path; the plan->compile path is the fallback when the scout finds no reasonable starting script.
+  Held-out objects (e.g. tea glass) may start from a *different* object's script (glass set) - report this honestly
+  as "adapted from the nearest technique". Planner also has `cushion` / `taper` part types; `snap_supports()` fixes
+  support heights without an LLM. Critic approves only at score >= 8, names the object before reading the plan
+  (rejects a mug for "kadeh"). Validator gets the English name so category checks work for Turkish prompts.
 
 - Models by role (decided 2026-11-24): **Planner = `gpt-oss-120b`** (few calls, needs spatial reasoning;
   plan quality was the bottleneck), **Coder = `gpt-oss-20b`** (many calls, mostly turns plan lines into helper

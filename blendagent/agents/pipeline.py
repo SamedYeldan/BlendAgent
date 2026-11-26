@@ -1,9 +1,14 @@
-"""Full BlendAgent pipeline as one LangGraph graph.
+r"""Full BlendAgent pipeline as one LangGraph graph.
 
-    plan -> write_code -> execute -> validate --ok--> critic --approved--> END
-              ^                         |                |
-              +------ crash/geometry ---+                | rejected
-              +------------------ replan <---------------+
+    retrieve -> scout -> research --reference--> adapt --+
+                                  \--no reference--> plan -> write_code (compile) --+
+                                                                                  v
+              execute -> validate --ok--> critic --approved--> END
+                            | fail           | rejected
+                            v                +--> adapt (revise) / replan
+                          react (ReAct Coder) --stuck--> adapt (revise) / replan
+    scout: names the object (English + defining features + size) and picks the closest TESTED library script;
+    research: free web search for real sizes/shape facts; adapt: rewrites that tested script into the object.
     (replan: the Planner fixes the part plan using the critic's issues; without a
      planner the critic's issues go straight to write_code)
 
@@ -24,6 +29,7 @@ from langgraph.graph import END, StateGraph
 from blendagent.agents.critic import critique
 from blendagent.agents.plan_compiler import compile_plan
 from blendagent.agents.react_coder import describe_failure, react_fix
+from blendagent.agents.scout import adapt, research, revise, scout
 from blendagent.agents.planner import (edit_plan, identify, make_plan, plan_diff, plan_to_text, revise_plan,
                                        subject_of)
 from blendagent.codegen import HELPERS_PROMPT, SYSTEM_PROMPT, extract_code
@@ -61,6 +67,12 @@ class State(TypedDict, total=False):
     base_renders: dict | None  # edit mode: renders of the version before the change (critic compares)
     subject: dict | None       # what the request means: {"english_name", "features"} (identify / plan)
     stuck: bool                # the ReAct Coder kept hitting the same failures -> fix the plan instead
+    use_scout: bool            # scout + web research + adapt-from-example path
+    use_web: bool
+    reference: str | None      # library script the scout chose to adapt (None -> plan from scratch)
+    web_facts: str
+    adapted: bool              # the current code comes from adapting a library script (no part plan)
+    code_edit: bool            # edit mode on an adapted run: change its script directly
 
 
 # ---------- helpers ----------
@@ -120,7 +132,7 @@ def retrieve_node(state: State) -> State:
     prompt, out = state["prompt"], {}
     examples = retrieve(prompt, k=2)
     subject = None
-    if not examples or TURKISH_CHARS & set(prompt):
+    if not state.get("use_scout") and (not examples or TURKISH_CHARS & set(prompt)):
         subject = identify(prompt)
         out["llm_calls"] = state.get("llm_calls", 0) + 1
         if subject:
@@ -132,8 +144,62 @@ def retrieve_node(state: State) -> State:
     return out
 
 
+def scout_node(state: State) -> State:
+    """Name the object and pick the closest tested library script to adapt (1 LLM call)."""
+    s = scout(state["prompt"], model=state.get("planner_model") or FINAL_MODEL)
+    out = {"llm_calls": state.get("llm_calls", 0) + 1, "reference": s.get("reference")}
+    if s.get("english_name"):
+        out["subject"] = {"english_name": s["english_name"], "features": s["features"], "size": s.get("size")}
+        out["examples"] = retrieve(s["english_name"], k=2) or state.get("examples") or []
+    out["history"] = _log(state, step="scout", english_name=s.get("english_name"), features=s.get("features"),
+                          size=s.get("size"), reference=s.get("reference"), reason=s.get("reason"))
+    return out
+
+
+def research_node(state: State) -> State:
+    """Free web search for real-world facts (sizes, shape) - facts only, never code."""
+    name = (state.get("subject") or {}).get("english_name") or state["prompt"]
+    r = research(name) if state.get("use_web", True) else {"facts": "", "sources": []}
+    return {"web_facts": r["facts"],
+            "history": _log(state, step="research", query=name, chars=len(r["facts"]), sources=r["sources"])}
+
+
+def _problems(state: State) -> list[str]:
+    rev = state.get("review")
+    if rev and not rev.get("approved") and rev.get("issues"):
+        return list(rev["issues"])
+    errors = [i for i in (state.get("validation") or {}).get("issues", []) if i["severity"] == "error"]
+    r = state.get("result") or {}
+    if r and not r.get("success"):
+        return ["The script crashed: " + (r.get("error") or "").strip()[-600:]]
+    return [f"[{e['check']}] {e['message']}" for e in errors] or ["The model failed its checks."]
+
+
+def adapt_node(state: State) -> State:
+    """Adapt the chosen tested script into the object (first time), or revise the adapted script after a
+    rejection / stuck repair, or apply a user's edit to it (code edit mode)."""
+    model = state.get("planner_model") or FINAL_MODEL
+    subject = state.get("subject") or {}
+    if state.get("code_edit") and not state.get("adapted"):
+        out = revise(state["prompt"], subject, state["code"], [], model=model, edit_request=state.get("edit_request"))
+        mode = "edit"
+    elif state.get("adapted") and state.get("code"):
+        out = revise(state["prompt"], subject, state["code"], _problems(state), state.get("web_facts", ""), model=model)
+        mode = "revise"
+    else:
+        out = adapt(state["prompt"], subject, state["reference"], state.get("web_facts", ""), model=model)
+        mode = "adapt"
+    attempt = state.get("attempt", 0) + 1
+    return {"code": out["code"], "attempt": attempt, "adapted": True, "review": None, "stuck": False,
+            "llm_calls": state.get("llm_calls", 0) + out["llm_calls"],
+            "history": _log(state, step="adapt", mode=mode, attempt=attempt, reference=state.get("reference"),
+                            request=state.get("edit_request") if mode == "edit" else None)}
+
+
 def plan_node(state: State) -> State:
     hints = _examples_text(state.get("examples") or [], full_code=False) or None
+    if state.get("web_facts"):
+        hints = (hints + "\n\n" if hints else "") + "Facts from a web search (may be noisy):\n" + state["web_facts"]
     out = make_plan(state["prompt"], model=state.get("planner_model") or state.get("model", DEV_MODEL), hints=hints,
                     subject=state.get("subject"))
     plan = out["plan"] if out["plan"] and out["plan"].get("parts") else None
@@ -205,7 +271,7 @@ def react_node(state: State) -> State:
     """Compiled script failed a check: the ReAct Coder repairs it (its own run_code loop, max 6 steps)."""
     r, v = state["result"], state["validation"]
     errors = [i for i in v["issues"] if i["severity"] == "error"]
-    out = react_fix(state["prompt"], state.get("plan_text"), state.get("plan"), state["code"],
+    out = react_fix(_check_name(state), state.get("plan_text"), state.get("plan"), state["code"],
                     describe_failure(r, errors), r["objects"], model=state.get("model", DEV_MODEL),
                     escalation_model=(state.get("escalation_model") or FINAL_MODEL)
                     if state.get("allow_escalation", True) else None)
@@ -226,9 +292,15 @@ def execute(state: State) -> State:
     return {"result": execute_script(state["code"], run_name=f"{state['prompt']}_try{state['attempt']}")}
 
 
+def _check_name(state: State) -> str:
+    """Request text for the validator's object-category rules (English name when known, e.g. for Turkish)."""
+    name = (state.get("subject") or {}).get("english_name")
+    return f"{name} ({state['prompt']})" if name else state["prompt"]
+
+
 def validate(state: State) -> State:
     r = state["result"]
-    v = validate_scene(r["objects"], state["prompt"], plan=state.get("plan"))
+    v = validate_scene(r["objects"], _check_name(state), plan=state.get("plan"))
     return {"validation": v,
             "history": _log(state, step="code", attempt=state["attempt"], executed=r["success"],
                             valid=v["ok"], out_dir=r["out_dir"],
@@ -275,8 +347,9 @@ def after_validate(state: State) -> str:
     if not (state["result"]["success"] and state["validation"]["ok"]):
         if not _can_retry(state):
             return END
-        # Planned (compiled) scripts are repaired by the ReAct Coder; the plain "coder" method keeps the old loop.
-        return "react" if state.get("plan") else "write_code"
+        # Planned (compiled) and adapted scripts are repaired by the ReAct Coder; the plain "coder" method
+        # keeps the old loop.
+        return "react" if state.get("plan") or state.get("adapted") else "write_code"
     if state.get("use_critic") and state.get("critic_rounds", 0) < state.get("max_critic_rounds", 2):
         return "critic"
     return END
@@ -285,8 +358,11 @@ def after_validate(state: State) -> str:
 def after_react(state: State) -> str:
     if not (state["result"]["success"] and state["validation"]["ok"]):
         # Stuck on the same failures: the plan itself is probably inconsistent -> let the Planner fix it.
-        if state.get("stuck") and state.get("plan") and _can_retry(state):
-            return "replan"
+        if state.get("stuck") and _can_retry(state):
+            if state.get("adapted"):
+                return "adapt"
+            if state.get("plan"):
+                return "replan"
         return END     # the agent already used its step budget
     if state.get("use_critic") and state.get("critic_rounds", 0) < state.get("max_critic_rounds", 2):
         return "critic"
@@ -296,6 +372,8 @@ def after_react(state: State) -> str:
 def after_critic(state: State) -> str:
     if state["review"]["approved"] or not _can_retry(state):
         return END
+    if state.get("adapted"):
+        return "adapt"
     return "replan" if state.get("plan") else "write_code"
 
 
@@ -321,7 +399,12 @@ def _instrument(name: str, fn, timings: list[dict], on_event: Callable[[dict], N
     return node
 
 
-def build_graph(use_planner: bool, use_rag: bool = False, edit: bool = False,
+def after_research(state: State) -> str:
+    return "adapt" if state.get("reference") else "plan"
+
+
+def build_graph(use_planner: bool, use_rag: bool = False, edit: bool = False, use_scout: bool = False,
+                code_edit: bool = False,
                 timings: list[dict] | None = None, on_event: Callable[[dict], None] | None = None):
     g = StateGraph(State)
     timings = [] if timings is None else timings
@@ -334,14 +417,27 @@ def build_graph(use_planner: bool, use_rag: bool = False, edit: bool = False,
     add("validate", validate)
     add("critic", critic_node)
     first = "plan" if use_planner else "write_code"
-    if edit:                          # edit mode: start from the existing plan, no retrieval
-        use_planner, use_rag, first = True, False, "edit"
+    adapting = use_scout or code_edit
+    if code_edit:                     # edit an adapted run: change its script directly
+        use_rag, use_scout, first = False, False, "adapt"
+    elif edit:                        # edit mode: start from the existing plan, no retrieval
+        use_planner, use_rag, use_scout, first = True, False, False, "edit"
         add("edit", edit_node)
         g.add_edge("edit", "write_code")
+    if adapting:
+        add("adapt", adapt_node)
+        g.add_edge("adapt", "execute")
     if use_rag:
         add("retrieve", retrieve_node)
         g.set_entry_point("retrieve")
-        g.add_edge("retrieve", first)
+        if use_scout:
+            add("scout", scout_node)
+            add("research", research_node)
+            g.add_edge("retrieve", "scout")
+            g.add_edge("scout", "research")
+            g.add_conditional_edges("research", after_research, {"adapt": "adapt", "plan": first})
+        else:
+            g.add_edge("retrieve", first)
     else:
         g.set_entry_point(first)
     if use_planner:
@@ -354,11 +450,9 @@ def build_graph(use_planner: bool, use_rag: bool = False, edit: bool = False,
     add("react", react_node)
     g.add_conditional_edges("validate", after_validate,
                             {"write_code": "write_code", "react": "react", "critic": "critic", END: END})
-    g.add_conditional_edges("react", after_react, {"critic": "critic", END: END,
-                                                   **({"replan": "replan"} if use_planner else {})})
-    routes = {"write_code": "write_code", END: END}
-    if use_planner:
-        routes["replan"] = "replan"
+    extra = {**({"replan": "replan"} if use_planner else {}), **({"adapt": "adapt"} if adapting else {})}
+    g.add_conditional_edges("react", after_react, {"critic": "critic", END: END, **extra})
+    routes = {"write_code": "write_code", END: END, **extra}
     g.add_conditional_edges("critic", after_critic, routes)
     return g.compile()
 
@@ -370,7 +464,8 @@ def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, 
                  initial_code: str | None = None, method: str | None = None,
                  initial_plan: dict | None = None, edit_request: str | None = None,
                  initial_renders: dict | None = None,
-                 on_event: Callable[[dict], None] | None = None) -> dict:
+                 on_event: Callable[[dict], None] | None = None,
+                 use_scout: bool | None = None, use_web: bool = True, subject: dict | None = None) -> dict:
     """Run the agent pipeline; returns the final attempt's execute result plus metadata.
 
     Edit mode (initial_plan + edit_request): the Planner changes the existing plan, then the usual
@@ -379,26 +474,35 @@ def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, 
     the same per-node timings are saved in result["timings"].
     """
     edit = bool(initial_plan and edit_request)
+    code_edit = bool(edit_request and initial_code and not initial_plan)
+    # Scout + adapt-from-example is part of the full system (it needs the library, i.e. RAG).
+    use_scout = (use_rag and use_planner and not edit and not code_edit) if use_scout is None else use_scout
     state: State = {"prompt": prompt, "model": model, "use_planner": use_planner,
                     "use_critic": use_critic, "use_rag": use_rag, "planner_model": planner_model, "max_code_attempts": max_code_attempts,
-                    "max_critic_rounds": max_critic_rounds}
+                    "max_critic_rounds": max_critic_rounds, "use_scout": use_scout, "use_web": use_web}
+    if subject:
+        state["subject"] = subject
     if initial_code:
         state["code"] = initial_code
+    if code_edit:
+        state.update(edit_request=edit_request, base_renders=initial_renders, code_edit=True, attempt=0)
     if edit:
         state.update(edit_request=edit_request, base_plan=initial_plan, base_renders=initial_renders)
     timings: list[dict] = []
-    final = build_graph(use_planner, use_rag, edit=edit, timings=timings,
-                        on_event=on_event).invoke(state, {"recursion_limit": 50})
+    final = build_graph(use_planner, use_rag, edit=edit, use_scout=use_scout, code_edit=code_edit, timings=timings,
+                        on_event=on_event).invoke(state, {"recursion_limit": 60})
     result = dict(final["result"])
     result.update({
         "prompt": prompt, "model": model, "planner_model": planner_model if use_planner else None,
-        "method": method or ("edit" if edit else "full" if use_planner and use_critic else "coder"),
-        "edit_request": edit_request if edit else None,
+        "method": method or ("edit" if edit or code_edit else "full" if use_planner and use_critic else "coder"),
+        "edit_request": edit_request if edit or code_edit else None,
         "plan_diff": plan_diff(initial_plan, final["plan"]) if edit and final.get("plan") else None,
         "plan": final.get("plan"), "examples": [e["id"] for e in final.get("examples") or []],
         "validation": final["validation"], "review": final.get("review"),
         "attempts": final["attempt"], "escalations": final.get("escalations", 0), "critic_rounds": final.get("critic_rounds", 0),
         "llm_calls": final.get("llm_calls", 0), "history": final["history"], "timings": timings,
+        "subject": final.get("subject"), "reference": final.get("reference"), "adapted": bool(final.get("adapted")),
+        "web_facts": final.get("web_facts"),
     })
     with open(f"{result['out_dir']}/result.json", "w", encoding="utf-8") as f:
         json.dump(result, f, indent=2)

@@ -20,6 +20,12 @@ PLANNER_PROMPT = """You are a 3D modeling planner. Break the requested object in
 Part types ("primitive"):
 - "cube", "cylinder", "sphere", "cone", "torus": give "dimensions" [x, y, z] (full size in metres) and the
   CENTER "location" [x, y, z], so bottom z = location.z - dimensions.z / 2.
+- "cushion": a soft, puffy rounded box (seat/back cushions, mattresses, pillows, padded armrests, upholstered
+  seats); same "dimensions" + CENTER "location" as a cube, optional "roundness" 0.1 (firm) .. 0.4 (puffy).
+- "taper": a round post that narrows towards the top (legs of tables, chairs, sofas, stools; lamp stems,
+  pedestals): "dimensions" [d, d, height] + CENTER "location", and "top_ratio" (top radius / bottom radius,
+  e.g. 0.6). Prefer it over "cylinder" for furniture legs.
+Use plain "cube" only for hard flat parts (table tops, shelves, panels, frames); they get bevelled edges.
 - "lathe": a ROUND part made by revolving a side outline around a vertical axis (vases, bottles, cups,
   glasses, bowls, pots, lamp shades, vase-like bodies, table pedestals, knobs). Give "base_xy" [x, y] of the
   axis and "profile": a list of [radius, z] points in world z from the bottom up (6-12 points where the outline

@@ -38,6 +38,8 @@ def status_chips(r: dict) -> str:
     ok_run, ok_geo = bool(r.get("success")), bool(r.get("success")) and bool(v.get("ok"))
     rev = r.get("review") or {}
     c = [chip(method_label(r.get("method")), "violet", dot=True)]
+    if r.get("adapted"):
+        c.append(chip(f"🧬 {r.get('reference')} örneğinden", "cyan"))
     c.append(chip("✓ çalıştı" if ok_run else "✕ çöktü", "good" if ok_run else "bad"))
     c.append(chip("✓ geometri geçerli" if ok_geo else "✕ geometri hatalı", "good" if ok_geo else "bad"))
     if rev.get("model"):
@@ -75,6 +77,41 @@ def _film(result: dict) -> str:
     return '<div class="ba-film">' + cells + "</div>"
 
 
+def _adaptation(result: dict) -> None:
+    """How an adapted run was made: what the scout understood, which tested script it started from, web facts."""
+    from ui.data import LIB_OUT
+    subj = result.get("subject") or {}
+    ref = result.get("reference")
+    scout = next((h for h in result.get("history") or [] if h.get("step") == "scout"), {})
+    research = next((h for h in result.get("history") or [] if h.get("step") == "research"), {})
+    c1, c2 = st.columns([1, 1.4], gap="large")
+    with c1:
+        thumb = LIB_OUT / str(ref) / "render_iso.png"
+        st.markdown(f'<div class="ba-card"><h4>🧬 Başlangıç noktası: <code>{html.escape(str(ref))}</code></h4>'
+                    f'<div class="ba-muted">{html.escape(scout.get("reason") or "")}</div></div>', unsafe_allow_html=True)
+        if thumb.exists():
+            a, b = st.columns(2)
+            a.image(str(thumb), caption="kütüphanedeki test edilmiş örnek", use_container_width=True)
+            iso = (result.get("renders") or {}).get("iso")
+            if iso:
+                b.image(iso, caption="uyarlanmış sonuç", use_container_width=True)
+    with c2:
+        feats = "".join(chip(f, "violet") for f in subj.get("features") or [])
+        size = subj.get("size")
+        st.markdown(f'<div class="ba-card"><h4>🔭 Scout’un anladığı: {html.escape(subj.get("english_name") or "?")}</h4>'
+                    f'<div>{feats}</div>'
+                    + (f'<div class="ba-muted" style="margin-top:.4rem">Tipik ölçü (m): {size}</div>' if size else "")
+                    + "</div>", unsafe_allow_html=True)
+        facts = result.get("web_facts") or ""
+        src = research.get("sources") or []
+        st.markdown('<div class="ba-card" style="margin-top:.7rem"><h4>🌐 Web’den bulunan bilgiler</h4>'
+                    + (f'<div class="ba-muted" style="white-space:pre-wrap">{html.escape(facts)}</div>' if facts
+                       else '<div class="ba-muted">Arama sonuç vermedi.</div>')
+                    + "".join(f'<div><a href="{html.escape(u)}" target="_blank" class="ba-muted">↗ {html.escape(u[:70])}</a></div>'
+                              for u in src[:5])
+                    + "</div>", unsafe_allow_html=True)
+
+
 def render(result: dict, key: str = "rd") -> None:
     d = Path(result.get("_dir") or result.get("out_dir"))
     st.markdown(f'<div style="margin:.2rem 0 .6rem">{status_chips(result)}</div>', unsafe_allow_html=True)
@@ -82,7 +119,7 @@ def render(result: dict, key: str = "rd") -> None:
         st.markdown(f'<div class="ba-card">✏️ <b>Düzenleme isteği:</b> “{html.escape(result["edit_request"])}”</div>',
                     unsafe_allow_html=True)
 
-    tabs = st.tabs(["🖼️ Render", "🧊 3D model", "🧭 Plan ↔ gerçek", "🧪 Kontroller & Critic", "⏱️ Zaman çizelgesi", "💻 Kod"])
+    tabs = st.tabs(["🖼️ Render", "🧊 3D model", "🧬 Uyarlama" if result.get("adapted") else "🧭 Plan ↔ gerçek", "🧪 Kontroller & Critic", "⏱️ Zaman çizelgesi", "💻 Kod"])
 
     with tabs[0]:
         st.markdown(views_html(result.get("renders") or {}, result), unsafe_allow_html=True)
@@ -113,7 +150,9 @@ def render(result: dict, key: str = "rd") -> None:
 
     with tabs[2]:
         plan = result.get("plan")
-        if not plan:
+        if result.get("adapted"):
+            _adaptation(result)
+        elif not plan:
             st.info("Bu yöntem plan kullanmıyor (baseline / coder).")
         else:
             c1, c2 = st.columns([1.5, 1], gap="large")

@@ -32,6 +32,10 @@ Predefined helper functions (already defined in the script environment - call th
   arms, bent stems, pipes; radius may be a list (one per point) for a taper.
 When the part plan says lathe(...) or tube(...) for a part, call exactly that helper with those values and do not
 move the returned object: lathe's location is the bottom of the axis (usually z = 0), tube points are world coordinates.
+- soft_box(name, size, center, roundness=0.25, rotation=(0, 0, 0)) -> object. Puffy rounded box: cushions,
+  mattresses, pillows, padded armrests.
+- taper(name, bottom_radius, top_radius, height, location) -> object. Round tapered post standing on location
+  (x, y, bottom z): furniture legs, lamp stems, pedestals.
 Other primitives: use box() for boxes and bpy.ops.mesh.primitive_*_add for cylinders, spheres, cones, tori."""
 
 

@@ -25,16 +25,21 @@ def load_result(path: str) -> dict:
     if not p.exists():
         raise SystemExit(f"No result.json in {path}")
     data = json.loads(p.read_text(encoding="utf-8"))
-    if not data.get("plan"):
-        raise SystemExit(f"{p} has no plan (only planner-based runs can be edited)")
     data["_path"] = str(p.parent)
+    script = p.parent / "script.py"
+    data["_script"] = script.read_text(encoding="utf-8") if script.exists() else None
+    if not data.get("plan") and not data["_script"]:
+        raise SystemExit(f"{p} has neither a plan nor a script to edit")
     return data
 
 
 def run_edit(source: str, request: str, no_critic: bool = False, on_event=None) -> dict:
     base = load_result(source)
     reset_usage()
-    result = run_pipeline(base["prompt"], use_critic=not no_critic, initial_plan=base["plan"],
+    # Planned runs: the Planner edits the plan (ops). Adapted runs (no plan): the script itself is changed.
+    code_edit = not base.get("plan")
+    result = run_pipeline(base["prompt"], use_critic=not no_critic, initial_plan=base.get("plan"),
+                          initial_code=base["_script"] if code_edit else None, subject=base.get("subject"),
                           edit_request=request, initial_renders=base.get("renders"), on_event=on_event,
                           **({"model": base["model"]} if base.get("model") else {}),
                           **({"planner_model": base["planner_model"]} if base.get("planner_model") else {}))
