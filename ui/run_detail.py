@@ -107,6 +107,13 @@ def _adaptation(result: dict) -> None:
                     f'<div>{feats}</div>'
                     + (f'<div class="ba-muted" style="margin-top:.4rem">Tipik ölçü (m): {size}</div>' if size else "")
                     + "</div>", unsafe_allow_html=True)
+        refs = [p for p in result.get("ref_images") or [] if Path(p).exists()]
+        if refs:
+            st.markdown('<div class="ba-muted" style="margin:.6rem 0 .3rem">📷 Critic’e gösterilen gerçek fotoğraflar (web)</div>',
+                        unsafe_allow_html=True)
+            cols = st.columns(len(refs))
+            for c, p in zip(cols, refs):
+                c.image(p, use_container_width=True)
         facts = result.get("web_facts") or ""
         src = research.get("sources") or []
         st.markdown('<div class="ba-card" style="margin-top:.7rem"><h4>🌐 Web’den bulunan bilgiler</h4>'

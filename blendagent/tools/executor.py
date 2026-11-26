@@ -92,7 +92,7 @@ def execute_script(
 def render_beauty(blend_path: str, timeout: int = 240) -> str | None:
     """Showcase render (materials, soft studio light, EEVEE) of a saved .blend -> render_beauty.png next to it.
     Slower than the check renders (~20-40 s), so the pipeline only does it for the final result."""
-    blend = Path(blend_path)
+    blend = Path(blend_path).resolve()          # absolute: Blender resolves relative output paths oddly
     out = blend.with_name("render_beauty.png")
     if not blend.exists():
         return None
@@ -102,7 +102,7 @@ def render_beauty(blend_path: str, timeout: int = 240) -> str | None:
         subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace")
     except subprocess.TimeoutExpired:
         return None
-    return str(out) if out.exists() else None
+    return str(out) if out.exists() and out.stat().st_mtime >= blend.stat().st_mtime else None
 
 
 if __name__ == "__main__":

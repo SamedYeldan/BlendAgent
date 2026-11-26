@@ -43,6 +43,7 @@ def _call_with_timeout(fn, timeout, **kwargs):
 DEFAULT_MODELS = ["gemini-3.5-flash", "gemini-3.5-flash-lite"]
 APPROVE_SCORE = 8   # raised from 7: "valid but crude" results were approved before
 LITE_APPROVE_SCORE = 9   # the lite fallback is more lenient: it must be very sure to approve
+ATTEMPTS = {"gemini-3.5-flash": 4}   # flash is often overloaded (503) but judges much better than lite: be patient
 
 CRITIC_PROMPT = """You are a strict 3D modeling reviewer. The user asked for: "{prompt}".{subject}
 You see three orthographic Blender renders of the result: FRONT (from the front, X to the right,
@@ -91,9 +92,17 @@ set approved false and say so in issues.
 """
 
 
+REFERENCE_CHECK = """
+You also get REFERENCE PHOTOS of the real object from the web. Compare the model's shape and proportions
+with them (outline, where it is widest / narrowest, part sizes relative to each other). A model that does not
+have the real object's shape cannot score above 6. Also return "reference_silhouette": the real object's
+front-view outline read from the photos as [[relative height 0..1, width as a fraction of the widest point], ...]
+(5-7 points, bottom to top), or null if the object is not defined by its outline (e.g. furniture)."""
+
+
 def critique(render_paths: dict, prompt: str, plan_text: str | None = None,
              edit_request: str | None = None, before_renders: dict | None = None,
-             subject: dict | None = None) -> dict:
+             subject: dict | None = None, reference_images: list[str] | None = None) -> dict:
     """Return {"approved": bool, "score": int, "issues": [str], "model": str}.
 
     render_paths: {"front", "side", "top", "iso": png path} as returned by execute_script.
@@ -109,7 +118,14 @@ def critique(render_paths: dict, prompt: str, plan_text: str | None = None,
     text = CRITIC_PROMPT.format(prompt=prompt, subject=subj)
     if edit_request:   # (this check was defined but never sent before)
         text += "\n" + EDIT_CHECK.format(edit=edit_request)
+    refs = [p for p in (reference_images or []) if os.path.exists(p)]
+    if refs:
+        text += REFERENCE_CHECK
     contents = [text]
+    for i, p in enumerate(refs):
+        with open(p, "rb") as f:
+            contents += [f"REFERENCE PHOTO {i + 1} (a real one, from the web):",
+                         types.Part.from_bytes(data=f.read(), mime_type="image/jpeg")]
     for view in ("front", "side", "top", "iso"):
         if view in render_paths:
             with open(render_paths[view], "rb") as f:
@@ -125,7 +141,7 @@ def critique(render_paths: dict, prompt: str, plan_text: str | None = None,
                         f"wrong):\n{plan_text}")
     last_error = None
     for model in _models():
-        for attempt in range(2):
+        for attempt in range(ATTEMPTS.get(model, 2)):
             try:
                 resp = _call_with_timeout(
                     client.models.generate_content, CALL_TIMEOUT_S, model=model, contents=contents,
@@ -138,6 +154,7 @@ def critique(render_paths: dict, prompt: str, plan_text: str | None = None,
                        "issues": [str(i) for i in data.get("issues", [])][:5],
                        "identified_as": data.get("identified_as"),
                        "matches_request": data.get("matches_request"),
+                       "reference_silhouette": data.get("reference_silhouette") if refs else None,
                        "model": model}
                 if out["score"] < (LITE_APPROVE_SCORE if "lite" in model else APPROVE_SCORE):
                     out["approved"] = False
@@ -155,8 +172,8 @@ def critique(render_paths: dict, prompt: str, plan_text: str | None = None,
                     if "PerDay" in msg or "per day" in msg.lower():
                         break   # daily quota gone: go to the next model
                     time.sleep(15)
-                elif ("503" in msg or "UNAVAILABLE" in msg) and attempt == 0:
-                    time.sleep(10)   # overloaded: one short retry, then the next model
+                elif ("503" in msg or "UNAVAILABLE" in msg) and attempt < ATTEMPTS.get(model, 2) - 1:
+                    time.sleep(10 * (attempt + 1))   # overloaded: wait and retry, the full model judges better
                 else:   # 404, timeout, bad JSON, repeated overload: try the next model
                     break
     # Critic unavailable: do not block the pipeline, but say so.

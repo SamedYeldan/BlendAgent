@@ -11,7 +11,7 @@ import math
 import bpy
 from mathutils import Vector
 
-FLOOR_RGB = (0.055, 0.058, 0.07)
+FLOOR_RGB = (0.16, 0.165, 0.18)
 
 
 def _mat(name, rgb, rough=0.5, metal=0.0):
@@ -58,7 +58,7 @@ def render_beauty(out_path, bounds, resolution=800):
     world.use_nodes = True
     bg = world.node_tree.nodes.get("Background")
     bg.inputs["Color"].default_value = (*FLOOR_RGB, 1.0)
-    bg.inputs["Strength"].default_value = 0.25
+    bg.inputs["Strength"].default_value = 0.9
 
     # three-point lights, sized and placed relative to the object
     # energy grows with distance^2 (lights sit at 5x the radius), so every asset size is lit the same

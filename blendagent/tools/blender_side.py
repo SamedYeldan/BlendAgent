@@ -83,6 +83,49 @@ def scene_summary():
     return objects
 
 
+def mesh_contacts(objects, tol=0.006, max_samples=4000):
+    """Which parts REALLY touch, measured on the evaluated meshes (BVH nearest-surface queries), not on
+    bounding boxes: a curved backrest whose box touches the seat but whose surface floats behind it is caught.
+    Adds item["touches"] = [names] and item["floor_contact"] = bool to the scene summary items."""
+    from mathutils.bvhtree import BVHTree
+    deps = bpy.context.evaluated_depsgraph_get()
+    data = {}
+    for obj in bpy.context.scene.objects:
+        if obj.type not in {"MESH", "CURVE", "SURFACE", "META", "FONT"}:
+            continue
+        ev = obj.evaluated_get(deps)
+        try:
+            me = ev.to_mesh()
+        except RuntimeError:
+            continue
+        if me is None or not len(me.vertices):
+            continue
+        mw = ev.matrix_world
+        verts = [mw @ v.co for v in me.vertices]
+        me.calc_loop_triangles()
+        tris = [tuple(t.vertices) for t in me.loop_triangles]
+        ev.to_mesh_clear()
+        if not tris:
+            continue
+        step = max(1, len(verts) // max_samples)
+        data[obj.name] = (BVHTree.FromPolygons(verts, tris), verts[::step], min(v.z for v in verts))
+    names = list(data)
+    touches = {n: set() for n in names}
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            bvh_b, samples_a = data[b][0], data[a][1]
+            bvh_a, samples_b = data[a][0], data[b][1]
+            hit = any(bvh_b.find_nearest(v, tol)[0] is not None for v in samples_a) or \
+                any(bvh_a.find_nearest(v, tol)[0] is not None for v in samples_b)
+            if hit:
+                touches[a].add(b)
+                touches[b].add(a)
+    for item in objects:
+        if item["name"] in data:
+            item["touches"] = sorted(touches[item["name"]])
+            item["floor_contact"] = data[item["name"]][2] <= 0.01
+
+
 def scene_bounds(objects):
     boxes = [(o["bbox_min"], o["bbox_max"]) for o in objects if "bbox_min" in o]
     if not boxes:
@@ -183,6 +226,10 @@ def main():
         # matrix_world (and so bbox/dimensions) of the last-edited object is stale.
         bpy.context.view_layer.update()
         result["objects"] = scene_summary()
+        try:
+            mesh_contacts(result["objects"])
+        except Exception:
+            result["contacts_error"] = traceback.format_exc(limit=3)
         bounds = scene_bounds(result["objects"])
         result["scene_bounds"] = {"min": r(bounds[0]), "max": r(bounds[1])} if bounds else None
 

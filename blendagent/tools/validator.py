@@ -160,19 +160,28 @@ def validate_scene(objects: list[dict], prompt: str | None = None, plan: dict | 
             f"Nothing touches the floor; the lowest point is z = {lowest:.3f} m. "
             "Move the object down so it rests on z = 0.")
     else:
+        # Real surface contacts from Blender (mesh_contacts) when available, else bounding boxes.
+        mesh_level = all("touches" in o for o in parts)
+        if mesh_level:
+            grounded = {i for i, o in enumerate(parts) if o.get("floor_contact")} or grounded
+        index = {o["name"]: i for i, o in enumerate(parts)}
         seen, queue = set(grounded), deque(grounded)
         while queue:
             i = queue.popleft()
-            for j, o in enumerate(parts):
-                if j not in seen and _boxes_touch(parts[i], o, tol):
+            if mesh_level:
+                nxt = [index[n] for n in parts[i]["touches"] if n in index]
+            else:
+                nxt = [j for j, o in enumerate(parts) if _boxes_touch(parts[i], o, tol)]
+            for j in nxt:
+                if j not in seen:
                     seen.add(j)
                     queue.append(j)
         for j, o in enumerate(parts):
             if j not in seen:
                 add("error", "floating",
-                    f"'{o['name']}' is floating: it does not touch the floor or any part that "
+                    f"'{o['name']}' is floating: its surface does not touch the floor or any part that "
                     f"is connected to the floor (its z range is {o['bbox_min'][2]:.3f}"
-                    f"..{o['bbox_max'][2]:.3f} m).")
+                    f"..{o['bbox_max'][2]:.3f} m). Connect it (e.g. posts, brackets, or move it onto its support).")
 
     # 3. One part swallowed by another (likely duplicate / misplaced).
     for i in range(len(parts)):

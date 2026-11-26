@@ -29,7 +29,7 @@ from langgraph.graph import END, StateGraph
 from blendagent.agents.critic import critique
 from blendagent.agents.plan_compiler import compile_plan
 from blendagent.agents.react_coder import describe_failure, react_fix
-from blendagent.agents.scout import adapt, research, revise, scout
+from blendagent.agents.scout import adapt, reference_photos, research, revise, scout
 from blendagent.agents.planner import (edit_plan, identify, make_plan, plan_diff, plan_to_text, revise_plan,
                                        subject_of)
 from blendagent.codegen import HELPERS_PROMPT, SYSTEM_PROMPT, extract_code
@@ -72,6 +72,7 @@ class State(TypedDict, total=False):
     use_web: bool
     reference: str | None      # library script the scout chose to adapt (None -> plan from scratch)
     web_facts: str
+    ref_images: list[str]      # web photos of the real object, shown to the critic
     adapted: bool              # the current code comes from adapting a library script (no part plan)
     code_edit: bool            # edit mode on an adapted run: change its script directly
     detailed: bool             # the post-approval detail pass ran
@@ -154,6 +155,8 @@ def scout_node(state: State) -> State:
     out = {"llm_calls": state.get("llm_calls", 0) + 1, "reference": s.get("reference")}
     if s.get("english_name"):
         out["subject"] = {k: s.get(k) for k in ("english_name", "features", "size", "materials", "silhouette")}
+        if state.get("use_web", True):
+            out["ref_images"] = reference_photos(s["english_name"])
         out["examples"] = retrieve(s["english_name"], k=2) or state.get("examples") or []
     out["history"] = _log(state, step="scout", english_name=s.get("english_name"), features=s.get("features"),
                           size=s.get("size"), materials=s.get("materials"), silhouette=s.get("silhouette"),
@@ -327,12 +330,23 @@ def validate(state: State) -> State:
 def critic_node(state: State) -> State:
     rev = critique(state["result"]["renders"], state["prompt"], state.get("plan_text"),
                    edit_request=state.get("edit_request"), before_renders=state.get("base_renders"),
-                   subject=subject_of(state.get("plan"), state.get("subject")))
+                   subject=subject_of(state.get("plan"), state.get("subject")),
+                   reference_images=state.get("ref_images"))
     best = state.get("best")
+    extra = {}
+    ref_sil = rev.get("reference_silhouette")
+    subject = state.get("subject") or {}
+    if subject.get("silhouette") is not None or ref_sil:
+        try:   # the outline read from real photos replaces the scout's guess as the silhouette target
+            pts = [[float(h), float(w)] for h, w in ref_sil] if isinstance(ref_sil, list) and len(ref_sil) >= 3 else None
+        except (TypeError, ValueError):
+            pts = None
+        if pts:
+            extra["subject"] = {**subject, "silhouette": pts}
     if rev.get("model") and (best is None or rev["score"] >= best["review"]["score"]):
         best = {"code": state["code"], "result": state["result"], "validation": state["validation"],
                 "review": rev, "attempt": state["attempt"]}
-    return {"review": rev, "critic_rounds": state.get("critic_rounds", 0) + 1, "best": best,
+    return {**extra, "review": rev, "critic_rounds": state.get("critic_rounds", 0) + 1, "best": best,
             "history": _log(state, step="critic", attempt=state["attempt"], approved=rev["approved"],
                             score=rev["score"], issues=rev["issues"], model=rev.get("model"),
                             skipped=rev.get("skipped"), identified_as=rev.get("identified_as"),
@@ -552,7 +566,7 @@ def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, 
         "attempts": final["attempt"], "escalations": final.get("escalations", 0), "critic_rounds": final.get("critic_rounds", 0),
         "llm_calls": final.get("llm_calls", 0), "history": final["history"], "timings": timings,
         "subject": final.get("subject"), "reference": final.get("reference"), "adapted": bool(final.get("adapted")),
-        "web_facts": final.get("web_facts"),
+        "web_facts": final.get("web_facts"), "ref_images": final.get("ref_images"),
     })
     with open(f"{result['out_dir']}/result.json", "w", encoding="utf-8") as f:
         json.dump(result, f, indent=2)

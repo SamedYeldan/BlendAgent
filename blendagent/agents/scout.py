@@ -129,6 +129,54 @@ def research(english_name: str, max_chars: int = 900, timeout: float = 15.0) -> 
     return {"facts": text.strip(), "sources": sources[:6]}
 
 
+REF_DIR = Path(__file__).resolve().parents[2] / "outputs" / "_refs"
+
+
+def reference_photos(english_name: str, n: int = 3, timeout: float = 12.0) -> list[str]:
+    """Download a few small web photos of the real object (search-engine thumbnails) for the visual critic,
+    so it judges the shape against reality instead of its memory. Images are only shown to the critic, never
+    executed. Cached per object name. Never raises: no photos -> []."""
+    import hashlib
+    import io
+    import urllib.request
+
+    from PIL import Image
+
+    if not english_name:
+        return []
+    folder = REF_DIR / re.sub(r"[^a-z0-9]+", "_", english_name.lower()).strip("_")[:40]
+    cached = sorted(folder.glob("ref_*.jpg"))
+    if len(cached) >= n:
+        return [str(p) for p in cached[:n]]
+    try:
+        from ddgs import DDGS
+        hits = DDGS(timeout=8).images(f"{english_name} product photo", max_results=n * 3) or []
+    except Exception:  # noqa: BLE001 - best effort
+        return [str(p) for p in cached]
+    folder.mkdir(parents=True, exist_ok=True)
+    out = [str(p) for p in cached]
+    for h in hits:
+        if len(out) >= n:
+            break
+        url = h.get("thumbnail") or ""
+        if not url.startswith("https://"):
+            continue
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = resp.read(600_000)
+            im = Image.open(io.BytesIO(data)).convert("RGB")      # must really be an image
+            if min(im.size) < 120:
+                continue
+            im.thumbnail((512, 512))
+            path = folder / f"ref_{hashlib.sha1(url.encode()).hexdigest()[:10]}.jpg"
+            im.save(path, "JPEG", quality=88)
+            out.append(str(path))
+        except Exception:  # noqa: BLE001 - skip broken downloads
+            continue
+    return out[:n]
+
+
 ADAPT_RULES = """Adapt it into the requested object:
 - Keep its working helper functions and techniques (bevel, subdivision, lathe/screw profiles, curves, arrays).
 - Change sizes, proportions, shapes and parts so the result is clearly the requested object and shows EVERY
