@@ -19,9 +19,14 @@ from ui.viz import NODE_COLORS, NODE_LABELS, gauge, load_mesh, mesh_figure, node
 def views_html(renders: dict, result: dict | None = None, big: str = "iso") -> str:
     if not renders:
         return '<div class="ba-empty"><div class="big">🫥</div><div>Render yok</div></div>'
+    if renders.get("beauty"):    # showcase render with materials is the hero image when there is one
+        big = "beauty"
+        small = ["iso", "front", "side"]
+    else:
+        small = ["front", "side", "top"]
     cells = [f'<div class="main"><span class="lab">{VIEW_LABELS[big]}</span><img src="{img_uri(renders.get(big), 900)}"/></div>']
     cells += [f'<div><span class="lab">{VIEW_LABELS[v]}</span><img src="{img_uri(renders[v], 420)}"/></div>'
-              for v in ("front", "side", "top") if renders.get(v)]
+              for v in small if renders.get(v)]
     if result:
         b = result.get("scene_bounds") or {}
         size = " × ".join(f"{hi - lo:.2f}" for lo, hi in zip(b.get("min", []), b.get("max", []))) or "—"
@@ -206,6 +211,24 @@ def render(result: dict, key: str = "rd") -> None:
                              use_container_width=True, hide_index=True)
             else:
                 st.markdown(chip("✓ tüm kontroller geçti", "good"), unsafe_allow_html=True)
+        sil = (result.get("subject") or {}).get("silhouette")
+        front = (result.get("renders") or {}).get("front")
+        if sil and front:
+            from blendagent.tools.silhouette import measure
+            hs = [h for h, _ in sil]
+            got = measure(front, hs)
+            if got:
+                fig = go.Figure()
+                fig.add_trace(go.Scatter(x=[w for _, w in sil] + [-w for _, w in sil][::-1], y=hs + hs[::-1],
+                                         fill="toself", name="hedef (Scout + web)", line=dict(color="#9085e9", width=2, dash="dot"),
+                                         fillcolor="rgba(144,133,233,.12)", hoverinfo="skip"))
+                fig.add_trace(go.Scatter(x=got + [-g for g in got][::-1], y=hs + hs[::-1], fill="toself",
+                                         name="ölçülen (ön render)", line=dict(color="#22d3ee", width=2),
+                                         fillcolor="rgba(34,211,238,.10)", hoverinfo="skip"))
+                fig.update_layout(height=340, title="Silüet: hedef ↔ ölçülen (genişlik / en geniş nokta)",
+                                  xaxis=dict(range=[-1.15, 1.15], zeroline=False, title=""),
+                                  yaxis=dict(range=[-0.05, 1.05], title="göreli yükseklik"))
+                st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False}, key=f"{key}_sil")
         objs = [o for o in result.get("objects") or [] if o.get("type") == "MESH"]
         if objs:
             st.markdown("##### 🧱 Sahnedeki nesneler")

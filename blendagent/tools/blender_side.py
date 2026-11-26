@@ -30,6 +30,7 @@ def parse_args():
     p.add_argument("--out", required=True, help="Output folder for this run")
     p.add_argument("--resolution", type=int, default=512)
     p.add_argument("--no-render", action="store_true")
+    p.add_argument("--beauty", action="store_true", help="also render a showcase image with materials")
     return p.parse_args(argv)
 
 
@@ -193,6 +194,17 @@ def main():
             result["renders"] = render_views(args.out, bounds, args.resolution)
     except Exception:
         result["post_error"] = traceback.format_exc(limit=5)
+
+    if args.beauty and result.get("renders") and result.get("scene_bounds"):
+        try:   # showcase render with materials (for people; the checks use the Workbench views)
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            from beauty import render_beauty
+            b = result["scene_bounds"]
+            path, engine = render_beauty(os.path.join(args.out, "render_beauty.png"), (b["min"], b["max"]))
+            result["renders"]["beauty"] = path
+            result["beauty_engine"] = engine
+        except Exception:
+            result["beauty_error"] = traceback.format_exc(limit=5)
 
     with open(os.path.join(args.out, "result.json"), "w", encoding="utf-8") as f:
         json.dump(result, f, indent=2)

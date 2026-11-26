@@ -93,7 +93,7 @@ def tube(name, points, radius):
     return bpy.context.active_object
 
 
-HELPER_NAMES = ("box", "lathe", "tube", "soft_box", "taper")
+HELPER_NAMES = ("box", "lathe", "tube", "soft_box", "taper", "paint")
 
 
 def soft_box(name, size, center, roundness=0.25, rotation=(0.0, 0.0, 0.0)):
@@ -121,3 +121,83 @@ def taper(name, bottom_radius, top_radius, height, location, vertices=32):
     bpy.ops.object.modifier_apply(modifier=m.name)
     bpy.ops.object.shade_smooth_by_angle(angle=math.radians(40))
     return obj
+
+
+def _surface(mat, kind, color, axis=2):
+    """Procedural detail so flat colours read as real materials: wood grain (streaks along `axis`, the part's
+    long axis), fabric weave, brushed metal."""
+    nt = mat.node_tree
+    b = nt.nodes.get("Principled BSDF")
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    mp = nt.nodes.new("ShaderNodeMapping")
+    nt.links.new(tc.outputs["Object"], mp.inputs["Vector"])
+    bump = nt.nodes.new("ShaderNodeBump")
+    nt.links.new(bump.outputs["Normal"], b.inputs["Normal"])
+    noise = nt.nodes.new("ShaderNodeTexNoise")
+    nt.links.new(mp.outputs["Vector"], noise.inputs["Vector"])
+    if kind == "wood":
+        scale = [9.0, 9.0, 9.0]
+        scale[axis] = 0.35                                     # stretched noise = long grain streaks
+        mp.inputs["Scale"].default_value = scale
+        noise.inputs["Scale"].default_value = 6.0
+        noise.inputs["Detail"].default_value = 6.0
+        noise.inputs["Distortion"].default_value = 1.5
+        ramp = nt.nodes.new("ShaderNodeValToRGB")
+        ramp.color_ramp.elements[0].position, ramp.color_ramp.elements[1].position = 0.35, 0.75
+        ramp.color_ramp.elements[0].color = (*(c * 0.6 for c in color[:3]), 1)
+        ramp.color_ramp.elements[1].color = (*color[:3], 1)
+        nt.links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
+        nt.links.new(ramp.outputs["Color"], b.inputs["Base Color"])
+        bump.inputs["Strength"].default_value = 0.06
+    else:
+        noise.inputs["Scale"].default_value = {"fabric": 400.0, "metal": 60.0}.get(kind, 120.0)
+        noise.inputs["Detail"].default_value = 8.0
+        if kind == "metal":
+            sc = [1.0, 1.0, 1.0]
+            sc[axis] = 0.03                                    # brushed streaks
+            mp.inputs["Scale"].default_value = sc
+        bump.inputs["Strength"].default_value = {"fabric": 0.35, "metal": 0.05}.get(kind, 0.1)
+    nt.links.new(noise.outputs["Fac"], bump.inputs["Height"])
+
+
+def paint(objs, name, color, roughness=0.5, metallic=0.0, glass=False, kind=None):
+    """Give one or more objects a simple realistic material (Principled BSDF). color: (r, g, b) 0..1.
+    glass=True makes it clear glass (transmission). kind="wood" | "fabric" | "metal" adds grain / weave /
+    brushed detail (wood grain follows each part's long axis). Reuses materials with the same name.
+    Typical: wood (0.45, 0.28, 0.15) rough 0.6 kind="wood"; fabric (0.35, 0.38, 0.45) rough 0.9 kind="fabric";
+    metal (0.8, 0.8, 0.82) rough 0.3 metallic 1 kind="metal"; ceramic (0.9, 0.88, 0.84) rough 0.25;
+    glass color (0.95, 0.97, 1.0) glass=True."""
+    def material(axis):
+        mname = f"{name}_{'XYZ'[axis]}" if kind in ("wood", "metal") and not glass else name
+        mat = bpy.data.materials.get(mname)
+        if mat is not None:
+            return mat
+        mat = bpy.data.materials.new(mname)
+        mat.use_nodes = True
+        b = mat.node_tree.nodes.get("Principled BSDF")
+        b.inputs["Base Color"].default_value = (*color[:3], 1.0)
+        b.inputs["Roughness"].default_value = 0.04 if glass else roughness
+        b.inputs["Metallic"].default_value = metallic
+        if glass:
+            for key in ("Transmission Weight", "Transmission"):
+                if key in b.inputs:
+                    b.inputs[key].default_value = 1.0
+            b.inputs["IOR"].default_value = 1.45
+            for attr, val in (("use_raytrace_refraction", True), ("surface_render_method", "DITHERED")):
+                if hasattr(mat, attr):
+                    setattr(mat, attr, val)
+        elif kind:
+            _surface(mat, kind, color, axis)
+        mat.diffuse_color = (*color[:3], 0.35 if glass else 1.0)   # Workbench/viewport colour
+        return mat
+
+    last = None
+    for o in objs if isinstance(objs, (list, tuple)) else [objs]:
+        if getattr(o, "data", None) is None or not hasattr(o.data, "materials"):
+            continue
+        d = o.dimensions
+        axis = max(range(3), key=lambda i: d[i])
+        last = material(axis)
+        o.data.materials.clear()
+        o.data.materials.append(last)
+    return last

@@ -35,7 +35,8 @@ from blendagent.agents.planner import (edit_plan, identify, make_plan, plan_diff
 from blendagent.codegen import HELPERS_PROMPT, SYSTEM_PROMPT, extract_code
 from blendagent.llm import DEV_MODEL, FINAL_MODEL, USAGE, chat
 from blendagent.rag.store import retrieve
-from blendagent.tools.executor import execute_script
+from blendagent.tools.executor import execute_script, render_beauty
+from blendagent.tools.silhouette import check as silhouette_check
 from blendagent.tools.validator import format_issues, validate_scene
 
 
@@ -73,6 +74,9 @@ class State(TypedDict, total=False):
     web_facts: str
     adapted: bool              # the current code comes from adapting a library script (no part plan)
     code_edit: bool            # edit mode on an adapted run: change its script directly
+    detailed: bool             # the post-approval detail pass ran
+    detail_now: bool           # the next adapt call is the detail pass
+    best: dict | None          # best reviewed version so far {code, result, validation, review, attempt}
 
 
 # ---------- helpers ----------
@@ -146,18 +150,21 @@ def retrieve_node(state: State) -> State:
 
 def scout_node(state: State) -> State:
     """Name the object and pick the closest tested library script to adapt (1 LLM call)."""
-    s = scout(state["prompt"], model=state.get("planner_model") or FINAL_MODEL)
+    s = scout(state["prompt"], model=state.get("planner_model") or FINAL_MODEL, facts=state.get("web_facts", ""))
     out = {"llm_calls": state.get("llm_calls", 0) + 1, "reference": s.get("reference")}
     if s.get("english_name"):
-        out["subject"] = {"english_name": s["english_name"], "features": s["features"], "size": s.get("size")}
+        out["subject"] = {k: s.get(k) for k in ("english_name", "features", "size", "materials", "silhouette")}
         out["examples"] = retrieve(s["english_name"], k=2) or state.get("examples") or []
     out["history"] = _log(state, step="scout", english_name=s.get("english_name"), features=s.get("features"),
-                          size=s.get("size"), reference=s.get("reference"), reason=s.get("reason"))
+                          size=s.get("size"), materials=s.get("materials"), silhouette=s.get("silhouette"),
+                          reference=s.get("reference"), reason=s.get("reason"))
     return out
 
 
 def research_node(state: State) -> State:
     """Free web search for real-world facts (sizes, shape) - facts only, never code."""
+    # Runs BEFORE the scout (search engines understand Turkish too), so the scout's description and target
+    # outline are based on real measurements instead of the model's memory.
     name = (state.get("subject") or {}).get("english_name") or state["prompt"]
     r = research(name) if state.get("use_web", True) else {"facts": "", "sources": []}
     return {"web_facts": r["facts"],
@@ -180,7 +187,10 @@ def adapt_node(state: State) -> State:
     rejection / stuck repair, or apply a user's edit to it (code edit mode)."""
     model = state.get("planner_model") or FINAL_MODEL
     subject = state.get("subject") or {}
-    if state.get("code_edit") and not state.get("adapted"):
+    if state.get("detail_now"):
+        out = revise(state["prompt"], subject, state["code"], [], state.get("web_facts", ""), model=model, detail=True)
+        mode = "detail"
+    elif state.get("code_edit") and not state.get("adapted"):
         out = revise(state["prompt"], subject, state["code"], [], model=model, edit_request=state.get("edit_request"))
         mode = "edit"
     elif state.get("adapted") and state.get("code"):
@@ -191,6 +201,7 @@ def adapt_node(state: State) -> State:
         mode = "adapt"
     attempt = state.get("attempt", 0) + 1
     return {"code": out["code"], "attempt": attempt, "adapted": True, "review": None, "stuck": False,
+            "detail_now": False, "detailed": state.get("detailed") or mode == "detail",
             "llm_calls": state.get("llm_calls", 0) + out["llm_calls"],
             "history": _log(state, step="adapt", mode=mode, attempt=attempt, reference=state.get("reference"),
                             request=state.get("edit_request") if mode == "edit" else None)}
@@ -301,6 +312,11 @@ def _check_name(state: State) -> str:
 def validate(state: State) -> State:
     r = state["result"]
     v = validate_scene(r["objects"], _check_name(state), plan=state.get("plan"))
+    sil = (state.get("subject") or {}).get("silhouette")
+    if sil and r.get("success") and not state.get("plan"):      # shape check for adapted outline objects
+        extra = silhouette_check((r.get("renders") or {}).get("front"), sil)
+        if extra:
+            v = {**v, "ok": False, "issues": v["issues"] + extra}
     return {"validation": v,
             "history": _log(state, step="code", attempt=state["attempt"], executed=r["success"],
                             valid=v["ok"], out_dir=r["out_dir"],
@@ -312,7 +328,11 @@ def critic_node(state: State) -> State:
     rev = critique(state["result"]["renders"], state["prompt"], state.get("plan_text"),
                    edit_request=state.get("edit_request"), before_renders=state.get("base_renders"),
                    subject=subject_of(state.get("plan"), state.get("subject")))
-    return {"review": rev, "critic_rounds": state.get("critic_rounds", 0) + 1,
+    best = state.get("best")
+    if rev.get("model") and (best is None or rev["score"] >= best["review"]["score"]):
+        best = {"code": state["code"], "result": state["result"], "validation": state["validation"],
+                "review": rev, "attempt": state["attempt"]}
+    return {"review": rev, "critic_rounds": state.get("critic_rounds", 0) + 1, "best": best,
             "history": _log(state, step="critic", attempt=state["attempt"], approved=rev["approved"],
                             score=rev["score"], issues=rev["issues"], model=rev.get("model"),
                             skipped=rev.get("skipped"), identified_as=rev.get("identified_as"),
@@ -347,6 +367,9 @@ def after_validate(state: State) -> str:
     if not (state["result"]["success"] and state["validation"]["ok"]):
         if not _can_retry(state):
             return END
+        errors = {i["check"] for i in state["validation"]["issues"] if i["severity"] == "error"}
+        if state.get("adapted") and state["result"]["success"] and errors == {"silhouette"}:
+            return "adapt"       # a wrong outline is a design problem: the 120B Adaptör reshapes it
         # Planned (compiled) and adapted scripts are repaired by the ReAct Coder; the plain "coder" method
         # keeps the old loop.
         return "react" if state.get("plan") or state.get("adapted") else "write_code"
@@ -370,7 +393,14 @@ def after_react(state: State) -> str:
 
 
 def after_critic(state: State) -> str:
-    if state["review"]["approved"] or not _can_retry(state):
+    rounds_left = state.get("critic_rounds", 0) < state.get("max_critic_rounds", 2)
+    if state["review"]["approved"]:
+        # Approved adapted asset: one detail pass (it is reviewed again; a worse version is dropped at the end).
+        if state.get("adapted") and not state.get("detailed") and rounds_left and _can_retry(state):
+            return "detail"
+        return END
+    # Only revise when a critic round is left, so the last version is always reviewed.
+    if not _can_retry(state) or not rounds_left:
         return END
     if state.get("adapted"):
         return "adapt"
@@ -433,9 +463,9 @@ def build_graph(use_planner: bool, use_rag: bool = False, edit: bool = False, us
         if use_scout:
             add("scout", scout_node)
             add("research", research_node)
-            g.add_edge("retrieve", "scout")
-            g.add_edge("scout", "research")
-            g.add_conditional_edges("research", after_research, {"adapt": "adapt", "plan": first})
+            g.add_edge("retrieve", "research")
+            g.add_edge("research", "scout")
+            g.add_conditional_edges("scout", after_research, {"adapt": "adapt", "plan": first})
         else:
             g.add_edge("retrieve", first)
     else:
@@ -449,10 +479,17 @@ def build_graph(use_planner: bool, use_rag: bool = False, edit: bool = False, us
     g.add_edge("execute", "validate")
     add("react", react_node)
     g.add_conditional_edges("validate", after_validate,
-                            {"write_code": "write_code", "react": "react", "critic": "critic", END: END})
+                            {"write_code": "write_code", "react": "react", "critic": "critic", END: END,
+                             **({"adapt": "adapt"} if adapting else {})})
     extra = {**({"replan": "replan"} if use_planner else {}), **({"adapt": "adapt"} if adapting else {})}
+    if adapting:
+        add("detail", lambda state: {"detail_now": True})
+        g.add_edge("detail", "adapt")
+        routes_detail = {"detail": "detail"}
+    else:
+        routes_detail = {}
     g.add_conditional_edges("react", after_react, {"critic": "critic", END: END, **extra})
-    routes = {"write_code": "write_code", END: END, **extra}
+    routes = {"write_code": "write_code", END: END, **extra, **routes_detail}
     g.add_conditional_edges("critic", after_critic, routes)
     return g.compile()
 
@@ -460,12 +497,13 @@ def build_graph(use_planner: bool, use_rag: bool = False, edit: bool = False, us
 def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, use_critic: bool = True,
                  planner_model: str | None = FINAL_MODEL,
                  use_rag: bool = True,
-                 max_code_attempts: int = 4, max_critic_rounds: int = 2,
+                 max_code_attempts: int = 6, max_critic_rounds: int = 3,
                  initial_code: str | None = None, method: str | None = None,
                  initial_plan: dict | None = None, edit_request: str | None = None,
                  initial_renders: dict | None = None,
                  on_event: Callable[[dict], None] | None = None,
-                 use_scout: bool | None = None, use_web: bool = True, subject: dict | None = None) -> dict:
+                 use_scout: bool | None = None, use_web: bool = True, subject: dict | None = None,
+                 beauty: bool = True) -> dict:
     """Run the agent pipeline; returns the final attempt's execute result plus metadata.
 
     Edit mode (initial_plan + edit_request): the Planner changes the existing plan, then the usual
@@ -491,7 +529,19 @@ def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, 
     timings: list[dict] = []
     final = build_graph(use_planner, use_rag, edit=edit, use_scout=use_scout, code_edit=code_edit, timings=timings,
                         on_event=on_event).invoke(state, {"recursion_limit": 60})
+    best = final.get("best")
+    if best and (not final.get("review") or (final["review"].get("score") or 0) < best["review"]["score"]
+                 or not (final["result"].get("success") and final["validation"].get("ok"))):
+        # the last change made it worse (e.g. the detail pass): deliver the best reviewed version instead
+        final = {**final, "result": best["result"], "validation": best["validation"], "review": best["review"],
+                 "code": best["code"]}
+        final["history"] = final["history"] + [{"step": "keep_best", "attempt": best["attempt"],
+                                                 "score": best["review"]["score"]}]
     result = dict(final["result"])
+    if beauty and result.get("success") and result.get("blend_path"):
+        b = render_beauty(result["blend_path"])
+        if b:
+            result["renders"] = {**(result.get("renders") or {}), "beauty": b}
     result.update({
         "prompt": prompt, "model": model, "planner_model": planner_model if use_planner else None,
         "method": method or ("edit" if edit or code_edit else "full" if use_planner and use_critic else "coder"),

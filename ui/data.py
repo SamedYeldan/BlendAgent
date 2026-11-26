@@ -17,7 +17,7 @@ OUTPUTS = ROOT / "outputs"
 LIB_OUT = OUTPUTS / "_library"
 KNOWLEDGE = ROOT / "knowledge"
 VIEWS = ["iso", "front", "side", "top"]
-VIEW_LABELS = {"iso": "3/4 görünüm", "front": "Ön", "side": "Yan", "top": "Üst"}
+VIEW_LABELS = {"iso": "3/4 görünüm", "front": "Ön", "side": "Yan", "top": "Üst", "beauty": "Vitrin"}
 
 
 # ---------- runs ----------

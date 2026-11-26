@@ -34,6 +34,7 @@ def execute_script(
     render: bool = True,
     resolution: int = 512,
     timeout: int = 180,
+    beauty: bool = False,
 ) -> dict:
     """Execute bpy `code` in Blender (background mode).
 
@@ -63,6 +64,8 @@ def execute_script(
     ]
     if not render:
         cmd.append("--no-render")
+    if beauty:
+        cmd.append("--beauty")
 
     start = time.time()
     try:
@@ -84,6 +87,22 @@ def execute_script(
     result["seconds"] = round(time.time() - start, 2)
     result_file.write_text(json.dumps(result, indent=2), encoding="utf-8")
     return result
+
+
+def render_beauty(blend_path: str, timeout: int = 240) -> str | None:
+    """Showcase render (materials, soft studio light, EEVEE) of a saved .blend -> render_beauty.png next to it.
+    Slower than the check renders (~20-40 s), so the pipeline only does it for the final result."""
+    blend = Path(blend_path)
+    out = blend.with_name("render_beauty.png")
+    if not blend.exists():
+        return None
+    cmd = [blender_path(), "-b", str(blend), "--factory-startup", "--python",
+           str(Path(__file__).with_name("beauty.py")), "--", "--out", str(out)]
+    try:
+        subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace")
+    except subprocess.TimeoutExpired:
+        return None
+    return str(out) if out.exists() else None
 
 
 if __name__ == "__main__":

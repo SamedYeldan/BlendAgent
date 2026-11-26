@@ -57,7 +57,7 @@ def versions_html(chain: list[dict], current: str, kids: list[dict]) -> str:
         req = r["edit_request"] or r["prompt"]
         score = f" · {r['score']}/10" if r["score"] is not None else ""
         out.append(f'<div class="ba-ver{" cur" if r["id"] == current else ""}" style="animation-delay:{i * 90}ms">'
-                   f'<img src="{data.img_uri(r["renders"].get("iso"), 200)}"/><div class="v">v{r["version"]}{score}</div>'
+                   f'<img src="{data.img_uri(r["renders"].get("beauty") or r["renders"].get("iso"), 200)}"/><div class="v">v{r["version"]}{score}</div>'
                    f'<div class="r">{html.escape(req[:34])}</div></div>')
     if kids:
         out.append('<div class="ba-link" style="opacity:.35"></div>')

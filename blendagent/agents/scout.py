@@ -40,10 +40,19 @@ def catalog() -> str:
 SCOUT_PROMPT = """You are the scout of a text-to-3D agent team (Blender). The user asked for: "{prompt}".
 The request may be in any language (e.g. Turkish: "kadeh" = wine glass, "çay bardağı" = Turkish tea glass,
 "3'lü koltuk" = three-seat sofa).
+{facts}
 
 1. Which real object is it? Give its English name, 3-6 defining VISUAL features that make it recognisable
    (shape, proportions, characteristic parts; include what it must NOT have), and its typical real size in
-   metres [width x, depth y, height z].
+   metres [width x, depth y, height z]. Use the web facts above when they give real measurements.
+   Also give "materials": what each main part is made of in reality (e.g. "body: clear glass",
+   "frame: oak wood", "cushions: grey linen fabric").
+   For objects whose OUTLINE defines them (glasses, vases, bottles, lamps, pots, cups, trees, lamp posts,
+   chess pieces ...) give "silhouette": the front-view width at 5-7 heights as [relative height 0..1,
+   width as a fraction of the widest point], from the bottom (0) to the top (1). Think about the real
+   object carefully (e.g. a Turkish tea glass: [[0, 0.62], [0.15, 0.7], [0.33, 0.58], [0.6, 0.78],
+   [0.85, 0.93], [1, 1]] - a small bulb at the bottom, the thin waist in the lower third, widest at the rim).
+   For boxy objects (furniture, vehicles, buildings) use null.
 2. Our library holds TESTED Blender scripts that build these assets:
 {catalog}
    Pick the ONE script whose code is the best starting point to adapt into the requested object: the same
@@ -52,14 +61,17 @@ The request may be in any language (e.g. Turkish: "kadeh" = wine glass, "çay ba
    reasonable start (e.g. an animal or a machine unlike anything listed), use null.
 
 Return ONLY JSON:
-{{"english_name": "...", "features": ["..."], "size": [x, y, z], "reference": "script id or null",
-"reason": "one short sentence"}}"""
+{{"english_name": "...", "features": ["..."], "size": [x, y, z], "materials": ["..."],
+"silhouette": [[h, w], ...] or null, "reference": "script id or null", "reason": "one short sentence"}}"""
 
 
-def scout(prompt: str, model: str = FINAL_MODEL) -> dict:
-    """Return {english_name, features, size, reference (id or None), reason}; {} if the reply is unusable."""
-    reply = chat([{"role": "user", "content": SCOUT_PROMPT.format(prompt=prompt, catalog=catalog())}],
-                 model=model, max_tokens=2500)
+def scout(prompt: str, model: str = FINAL_MODEL, facts: str = "") -> dict:
+    """Return {english_name, features, size, materials, silhouette, reference (id or None), reason};
+    {} if the reply is unusable. facts: web search snippets about the request (real sizes / shape)."""
+    facts_text = f"Facts from a web search about it (may be noisy):\n{facts}\n" if facts else ""
+    reply = chat([{"role": "user", "content": SCOUT_PROMPT.format(prompt=prompt, catalog=catalog(),
+                                                                   facts=facts_text)}],
+                 model=model, max_tokens=3000)
     m = re.search(r"\{.*\}", reply, re.DOTALL)
     try:
         data = json.loads(m.group(0)) if m else {}
@@ -69,9 +81,15 @@ def scout(prompt: str, model: str = FINAL_MODEL) -> dict:
     ref = ref if isinstance(ref, str) and ref in library() else None
     size = data.get("size")
     size = [float(v) for v in size][:3] if isinstance(size, list) and len(size) >= 3 else None
+    sil = data.get("silhouette")
+    try:
+        sil = [[float(h), float(w)] for h, w in sil][:8] if isinstance(sil, list) and len(sil) >= 3 else None
+    except (TypeError, ValueError):
+        sil = None
     return {"english_name": str(data.get("english_name") or "").strip(),
             "features": [str(f) for f in data.get("features") or []][:6],
-            "size": size, "reference": ref, "reason": str(data.get("reason") or "")[:200]}
+            "size": size, "materials": [str(m) for m in data.get("materials") or []][:6], "silhouette": sil,
+            "reference": ref, "reason": str(data.get("reason") or "")[:200]}
 
 
 def _search(query: str, n: int) -> list[dict]:
@@ -119,6 +137,11 @@ ADAPT_RULES = """Adapt it into the requested object:
   object stands on z = 0 (nothing below, nothing floating), front faces -Y, descriptive part names, parts that
   touch really touch, moderate polygon count.
 - Smooth, believable shapes (bevelled edges, curved profiles), not raw boxes.
+- Realistic MATERIALS on every part with the predefined helper (do not define it yourself):
+  paint(objects, name, color, roughness=0.5, metallic=0.0, glass=False, kind=None)
+  kind="wood" (grain), "fabric" (weave), "metal" (brushed); glass=True for clear glass. Examples:
+  paint(legs + [seat], "Oak", (0.45, 0.28, 0.15), 0.55, kind="wood"); paint(body, "TeaGlass", (0.95, 0.97, 1.0),
+  glass=True); paint(cushions, "Linen", (0.33, 0.36, 0.42), 0.9, kind="fabric").
 Return the COMPLETE script in ONE ```python block."""
 
 
@@ -129,6 +152,11 @@ def _subject_lines(prompt: str, subject: dict, facts: str) -> str:
         lines.append(f"This means: {subject['english_name']}" + (f" - it must have: {feats}" if feats else ""))
     if subject.get("size"):
         lines.append(f"Typical real size (x, y, z metres): {subject['size']}")
+    if subject.get("materials"):
+        lines.append("Real materials: " + "; ".join(subject["materials"]))
+    if subject.get("silhouette"):
+        lines.append("Front-view outline it must have (relative height, width as a fraction of the widest point), "
+                     f"bottom to top: {subject['silhouette']}")
     if facts:
         lines.append("Facts from a web search (may be noisy, use what fits):\n" + facts)
     return "\n".join(lines)
@@ -146,10 +174,19 @@ def adapt(prompt: str, subject: dict, reference: str, facts: str = "", model: st
             "llm_calls": 1}
 
 
+DETAIL_ASK = """The model this script builds was approved. Now make it look like a finished, sellable game asset:
+add the secondary details a real one has (e.g. furniture: stretchers between legs, a slightly curved seat or
+backrest, chamfers and trims; glasses / vases: a rounded rim lip, a thicker base; machines: screws, seams,
+panels), refine proportions where they look crude, and make sure every part has a realistic material (paint()).
+Keep the overall shape, size, part names and everything that was right. Do not add unrelated objects."""
+
+
 def revise(prompt: str, subject: dict, code: str, problems: list[str], facts: str = "",
-           model: str = FINAL_MODEL, edit_request: str | None = None) -> dict:
+           model: str = FINAL_MODEL, edit_request: str | None = None, detail: bool = False) -> dict:
     """Fix (or, with edit_request, change) an adapted script. Returns {code, llm_calls}."""
-    if edit_request:
+    if detail:
+        ask = DETAIL_ASK
+    elif edit_request:
         ask = (f"The user looked at the model this script builds and asks for a CHANGE: \"{edit_request}\" "
                "(may be Turkish). Make exactly that change; keep everything else as it is (same parts, sizes, "
                "names), and keep parts attached (things resting on a changed part move with it).")

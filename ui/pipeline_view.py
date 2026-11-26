@@ -55,7 +55,8 @@ EDGES = {  # (from, to): (svg path, label, label x, label y, loop?)
 
 
 def view_node(graph_node: str, prev_graph_node: str | None) -> str:
-    return {"retrieve": "rag", "scout": "scout", "research": "web", "adapt": "adapt", "plan": "planner",
+    return {"retrieve": "rag", "scout": "scout", "research": "web", "adapt": "adapt", "detail": "adapt",
+            "plan": "planner",
             "edit": "planner", "replan": "planner", "execute": "blender", "validate": "validator",
             "react": "react", "critic": "critic"}.get(
         graph_node, "compiler" if prev_graph_node in ("plan", "edit", "replan") else "coder")
@@ -138,12 +139,14 @@ class PipeState:
         elif node == "adapt":
             mode = info.get("mode")
             self.attempt = info.get("attempt") or self.attempt + 1
-            icon = {"adapt": "🧬", "revise": "🔁", "edit": "✏️"}.get(mode, "🧬")
+            icon = {"adapt": "🧬", "revise": "🔁", "edit": "✏️", "detail": "✨"}.get(mode, "🧬")
             title = {"adapt": f"Adaptör test edilmiş “{info.get('reference')}” kodunu uyarladı",
                      "revise": "Adaptör kodu geri bildirime göre düzeltti",
-                     "edit": f"Adaptör düzenledi: “{info.get('request') or ''}”"}.get(mode, "Adaptör")
+                     "edit": f"Adaptör düzenledi: “{info.get('request') or ''}”",
+                     "detail": "Detay turu: onaylanan modele ikincil detay ve malzeme eklendi"}.get(mode, "Adaptör")
             det = f"gpt-oss-120b · deneme #{self.attempt}"
-            n["detail"] = {"adapt": "uyarlandı", "revise": "düzeltildi", "edit": "düzenlendi"}.get(mode, "")
+            n["detail"] = {"adapt": "uyarlandı", "revise": "düzeltildi", "edit": "düzenlendi",
+                           "detail": "detaylandı"}.get(mode, "")
             kind = "warn" if mode == "revise" else "good"
         elif node in ("plan", "replan"):
             parts = info.get("parts", 0)

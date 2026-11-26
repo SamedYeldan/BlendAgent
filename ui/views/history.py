@@ -57,7 +57,7 @@ def page() -> None:
 
     section("Çalıştırmalar", f"{len(f)} kayıt")
     table = pd.DataFrame({
-        "görsel": [data.img_uri(r.get("iso"), 96) for r in f["renders"]],
+        "görsel": [data.img_uri(r.get("beauty") or r.get("iso"), 96) for r in f["renders"]],
         "zaman": f["time"], "prompt": f["prompt"],
         "düzenleme": f["edit_request"].fillna(""),
         "yöntem": f["method"].map(method_label),

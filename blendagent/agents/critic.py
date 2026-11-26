@@ -42,6 +42,7 @@ def _call_with_timeout(fn, timeout, **kwargs):
 # Tried in order; on quota / availability errors we fall back to the next one.
 DEFAULT_MODELS = ["gemini-3.5-flash", "gemini-3.5-flash-lite"]
 APPROVE_SCORE = 8   # raised from 7: "valid but crude" results were approved before
+LITE_APPROVE_SCORE = 9   # the lite fallback is more lenient: it must be very sure to approve
 
 CRITIC_PROMPT = """You are a strict 3D modeling reviewer. The user asked for: "{prompt}".{subject}
 You see three orthographic Blender renders of the result: FRONT (from the front, X to the right,
@@ -62,8 +63,9 @@ Return ONLY JSON:
 {{"identified_as": "what you see", "matches_request": true/false, "approved": true/false, "score": 1-10,
 "issues": ["short concrete problem + how to fix it", ...]}}
 If matches_request is false: approved false, score at most 3, and the first issue says what is missing.
-Score like a game-asset art director: 8 = good, believable asset someone would use as is; 6-7 = right object
-but crude or with visible mistakes; 5 or less = wrong or broken. Approve (true) only when score >= 8 and there is
+Score like a game-asset art director: would this sell in a game asset store as it is? 9-10 = yes, polished;
+8 = good, believable asset someone would use; 6-7 = right object but crude, plain or with visible mistakes
+(blocky parts, wrong proportions, missing typical details); 5 or less = wrong or broken. Be strict. Approve (true) only when score >= 8 and there is
 no serious structural problem. Max 5 issues."""
 
 
@@ -137,7 +139,7 @@ def critique(render_paths: dict, prompt: str, plan_text: str | None = None,
                        "identified_as": data.get("identified_as"),
                        "matches_request": data.get("matches_request"),
                        "model": model}
-                if out["score"] < APPROVE_SCORE:
+                if out["score"] < (LITE_APPROVE_SCORE if "lite" in model else APPROVE_SCORE):
                     out["approved"] = False
                 if out["matches_request"] is False:   # enforce the blind check, whatever the score says
                     out["approved"], out["score"] = False, min(out["score"], 3)
