@@ -95,7 +95,7 @@ def dims_chart(before: dict, after: dict) -> go.Figure | None:
                 textposition="outside", textfont=dict(color="#e8e9f3"),
                 hovertemplate="%{y}: %{x:.3f} m<extra>sonra</extra>")
     fig.update_layout(barmode="group", height=max(260, 34 * len(labels) + 90), title="Parça boyutları (m): önce → sonra",
-                      xaxis_title="metre", yaxis=dict(autorange="reversed"))
+                      xaxis=dict(title="metre", range=[0, max(vb + va) * 1.22]), yaxis=dict(autorange="reversed"))
     return fig
 
 
@@ -204,9 +204,11 @@ def page() -> None:
         prompt = st.chat_input("Bir değişiklik yaz… (ör. vazoyu uzat, kulpu büyüt, bacakları incelt)")
         if prompt:
             if st.session_state.get("demo", True):
-                match = max(my_kids, key=lambda k: difflib.SequenceMatcher(None, prompt.lower(), (k["edit_request"] or "").lower()).ratio(),
-                            default=None)
-                if match and difflib.SequenceMatcher(None, prompt.lower(), (match["edit_request"] or "").lower()).ratio() >= 0.55:
+                def sim(k: dict) -> float:
+                    return difflib.SequenceMatcher(None, prompt.lower(), (k["edit_request"] or "").lower()).ratio()
+                # most similar request; among equals the best-scored, newest version
+                match = max(my_kids, key=lambda k: (round(sim(k), 2), k["valid"], k["score"] or 0, k["time"]), default=None)
+                if match and sim(match) >= 0.55:
                     st.session_state.edit_replay = match["id"]
                     st.rerun()
                 st.warning("Demo modunda yeni düzenleme üretilmez (Groq gerekir). Kenar çubuğundan **Canlı mod**’a geç "

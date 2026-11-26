@@ -28,6 +28,8 @@ METHOD_COLORS = {"baseline": SERIES[0], "coder": SERIES[1], "full_norag": SERIES
 METHOD_LABELS = {"baseline": "Baseline (tek atış)", "coder": "Coder (kendini düzelten)",
                  "full_norag": "Tam sistem (RAG yok)", "full": "Tam sistem", "edit": "Düzenleme",
                  "agent": "Erken ajan (v0)"}
+METHOD_SHORT = {"baseline": "Baseline", "coder": "Coder", "full_norag": "Full −RAG", "full": "Full", "edit": "Edit",
+                "agent": "Ajan v0"}
 METHOD_ORDER = ["baseline", "coder", "full_norag", "full", "edit", "agent"]
 
 
@@ -45,7 +47,7 @@ def _register_template() -> None:
         colorway=SERIES,
         xaxis=dict(gridcolor=GRID, linecolor=AXIS, zerolinecolor=AXIS, tickcolor=AXIS, title_font=dict(color=MUTED)),
         yaxis=dict(gridcolor=GRID, linecolor=AXIS, zerolinecolor=AXIS, tickcolor=AXIS, title_font=dict(color=MUTED)),
-        legend=dict(bgcolor="rgba(0,0,0,0)", font=dict(color=INK_2, size=11), orientation="h", y=-0.14, yanchor="top", x=0),
+        legend=dict(bgcolor="rgba(0,0,0,0)", font=dict(color=INK_2, size=11), orientation="h", y=-0.2, yanchor="top", x=0),
         hoverlabel=dict(bgcolor="#1a1c2c", bordercolor="#3a3d58", font=dict(color=INK, family="Inter")),
         margin=dict(l=10, r=10, t=50, b=10),
         bargap=0.25, bargroupgap=0.08,
@@ -135,7 +137,7 @@ code, pre, .stCode{ font-family:"JetBrains Mono", ui-monospace, monospace !impor
   background: linear-gradient(90deg,#fff 0%,#c4b5fd 30%,#67e8f9 60%,#fff 90%); background-size:200% auto;
   -webkit-background-clip:text; background-clip:text; color:transparent; animation: textShine 7s linear infinite; }
 .ba-hero p{ color:var(--ink-2); margin:.45rem 0 0; font-size:1.02rem; max-width:720px; position:relative; }
-.ba-hero h1, .ba-hero .kicker{ position:relative; z-index:1; padding-right:200px; }
+.ba-hero h1, .ba-hero .kicker{ position:relative; z-index:1; padding-right:150px; }
 .ba-hero .kicker{ font: 600 .72rem/1 "JetBrains Mono", monospace; letter-spacing:.18em; text-transform:uppercase; color:var(--cyan); margin-bottom:.6rem; display:flex; gap:.6rem; align-items:center; }
 .ba-hero .kicker i{ width:8px; height:8px; border-radius:50%; background:var(--cyan); box-shadow:0 0 12px var(--cyan); animation: blink 1.6s infinite; }
 @keyframes textShine{ to{ background-position:200% center; } }

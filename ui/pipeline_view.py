@@ -131,7 +131,7 @@ class PipeState:
                 esc = info.get("step") == "escalate"
                 icon = "⚡" if esc else "💻"
                 title = "Coder 120B'ye yükseltildi" if esc else "Coder kodu yeniden yazdı"
-                det = f"{info.get('model', 'gpt-oss-20b')} · deneme #{self.attempt}"
+                det = f"{str(info.get('model') or 'gpt-oss-20b').replace('openai/', '')} · deneme #{self.attempt}"
                 n["detail"] = f"deneme #{self.attempt}"
                 kind = "warn" if esc else "good"
         elif node == "execute":

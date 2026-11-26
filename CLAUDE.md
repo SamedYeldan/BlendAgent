@@ -36,9 +36,21 @@ prompt -> retrieve (RAG) -> Planner -> compile plan / Coder -> execute (Blender)
 | Graph | `blendagent/agents/pipeline.py` | LangGraph; limits: 4 code attempts, 2 critic rounds |
 | Baseline | `baseline.py` | one Groq call, no feedback |
 | Benchmark | `compare.py` | methods `baseline`, `coder`, `full_norag`, `full`; neutral Gemini judge on every result |
+| UI | `app.py`, `ui/` | Streamlit: Studio (live pipeline view), Edit chat, Analytics, RAG library, History |
 
 Planned later: MCP server wrapping the tool functions (they are plain Python with clean
-signatures for this), Streamlit UI, final benchmark with `openai/gpt-oss-120b`.
+signatures for this), final benchmark with `openai/gpt-oss-120b`.
+
+## UI (Streamlit)
+
+- Run: `.venv\Scripts\streamlit.exe run app.py`. **Demo mode is the default**: it replays saved
+  runs from `outputs/` and makes no API calls. Live mode asks for confirmation (with a Groq call
+  estimate) before every run or edit.
+- `run_pipeline(on_event=...)` reports each node's start/end; every node's seconds and Groq usage
+  are saved in `result["timings"]` (older runs have none: the UI shows estimated LLM step times).
+- 3D viewer: `blendagent/tools/mesh_export.py` exports the `.blend` meshes to `mesh.json` (Blender only).
+- RAG gallery thumbnails: `python -m ui.build_library` renders every `knowledge/` example into
+  `outputs/_library/` (Blender only, ~3 min).
 
 ## Decisions
 

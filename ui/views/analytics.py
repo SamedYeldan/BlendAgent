@@ -10,8 +10,8 @@ import streamlit as st
 
 from ui import data
 from ui.pipeline_view import replay_events
-from ui.theme import (CRITICAL, GOOD, INK_2, METHOD_COLORS, METHOD_ORDER, MUTED, SERIES, WARN, hero, kpis,
-                      method_label, section)
+from ui.theme import (CRITICAL, GOOD, INK_2, METHOD_COLORS, METHOD_ORDER, METHOD_SHORT, MUTED, SERIES, WARN, hero,
+                      kpis, method_label, section)
 from ui.viz import NODE_COLORS, NODE_LABELS
 
 CFG = {"displaylogo": False, "displayModeBar": False}
@@ -96,20 +96,21 @@ def sankey_chart(df: pd.DataFrame) -> go.Figure:
 
 def score_timeline(df: pd.DataFrame) -> go.Figure:
     fig = go.Figure()
-    sub = df.dropna(subset=["score"])
+    sub = df.dropna(subset=["score"]).sort_values("time")
+    sub = sub.assign(n=range(1, len(sub) + 1), t=sub["time"].dt.strftime("%d.%m %H:%M"))
     for m in [m for m in METHOD_ORDER if m in sub["method"].unique()]:
-        s = sub[sub["method"] == m].sort_values("time")
+        s = sub[sub["method"] == m]
         fig.add_trace(go.Scatter(
-            x=s["time"], y=s["score"], mode="markers", name=method_label(m),
+            x=s["n"], y=s["score"], mode="markers", name=method_label(m),
             marker=dict(color=METHOD_COLORS[m], size=s["attempts"].fillna(1).clip(1, 9) * 3 + 8,
                         line=dict(color="#07080f", width=2), opacity=.9),
-            customdata=s[["prompt", "attempts", "id"]].values,
-            hovertemplate="<b>%{customdata[0]}</b><br>critic %{y}/10<br>%{customdata[1]} deneme<br>%{x|%d.%m %H:%M}<extra>"
+            customdata=s[["prompt", "attempts", "t"]].values,
+            hovertemplate="<b>%{customdata[0]}</b><br>critic %{y}/10<br>%{customdata[1]} deneme<br>%{customdata[2]}<extra>"
                           + method_label(m) + "</extra>"))
     fig.add_hline(y=7, line=dict(color=MUTED, dash="dot", width=1), annotation_text="onay eşiği ~7",
                   annotation_font=dict(color=MUTED, size=10))
     fig.update_layout(height=360, title="Critic puanları zaman içinde (nokta boyutu = deneme sayısı)",
-                      yaxis=dict(range=[-0.5, 10.8], title="puan"))
+                      yaxis=dict(range=[-0.5, 10.8], title="puan"), xaxis_title="puanlı çalıştırma sırası (eskiden yeniye)")
     return fig
 
 
@@ -125,11 +126,12 @@ def heatmap(bench: pd.DataFrame) -> go.Figure | None:
             for rv, rn in zip(piv.values, cnt.fillna(0).values)]
     seq = ["#16182a", "#184f95", "#256abf", "#3987e5", "#6da7ec", "#9ec5f4"]
     fig = go.Figure(go.Heatmap(
-        z=piv.values, x=[method_label(c) for c in cols], y=piv.index, zmin=0, zmax=10,
+        z=piv.values, x=[METHOD_SHORT.get(c, c) for c in cols], y=piv.index, zmin=0, zmax=10, showscale=False,
         colorscale=[[i / (len(seq) - 1), c] for i, c in enumerate(seq)], text=text, texttemplate="%{text}",
-        textfont=dict(color="#fff", size=12), xgap=3, ygap=3, colorbar=dict(title="puan", thickness=10),
+        textfont=dict(color="#fff", size=12), xgap=3, ygap=3,
         hovertemplate="%{y} · %{x}<br>ort. hakem puanı %{z:.1f}<extra></extra>"))
-    fig.update_layout(height=360, title="Tarafsız hakem puanı: prompt × yöntem (compare.py)")
+    fig.update_layout(height=360, title="Hakem puanı: prompt × yöntem", xaxis=dict(side="top", tickangle=0),
+                      yaxis=dict(autorange="reversed"))
     return fig
 
 
@@ -160,11 +162,12 @@ def calls_chart(df: pd.DataFrame) -> go.Figure:
     fig = go.Figure()
     for m in [m for m in METHOD_ORDER if m in df["method"].unique()]:
         s = df[df["method"] == m]
-        fig.add_trace(go.Box(y=s["llm_calls"], name=method_label(m), marker_color=METHOD_COLORS[m], boxpoints="all",
+        fig.add_trace(go.Box(y=s["llm_calls"], name=METHOD_SHORT.get(m, m), marker_color=METHOD_COLORS[m], boxpoints="all",
                              jitter=.45, pointpos=0, line=dict(width=1.5), fillcolor=_hex_rgba(METHOD_COLORS[m], .15),
                              marker=dict(size=7, line=dict(color="#07080f", width=1)),
                              hovertemplate="%{y} çağrı<extra>" + method_label(m) + "</extra>"))
-    fig.update_layout(height=380, title="Çalıştırma başına Groq çağrısı", showlegend=False, yaxis_title="çağrı")
+    fig.update_layout(height=380, title="Çalıştırma başına Groq çağrısı", showlegend=False, yaxis_title="çağrı",
+                      xaxis=dict(tickangle=0))
     return fig
 
 
