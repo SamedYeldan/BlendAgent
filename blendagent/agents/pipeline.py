@@ -16,7 +16,8 @@ Loop limits: max_code_attempts (code generations in total) and max_critic_rounds
 from __future__ import annotations
 
 import json
-from typing import TypedDict
+import time
+from typing import Callable, TypedDict
 
 from langgraph.graph import END, StateGraph
 
@@ -25,7 +26,7 @@ from blendagent.agents.plan_compiler import compile_plan
 from blendagent.agents.react_coder import describe_failure, react_fix
 from blendagent.agents.planner import edit_plan, make_plan, plan_diff, plan_to_text, revise_plan
 from blendagent.codegen import HELPERS_PROMPT, SYSTEM_PROMPT, extract_code
-from blendagent.llm import DEV_MODEL, FINAL_MODEL, chat
+from blendagent.llm import DEV_MODEL, FINAL_MODEL, USAGE, chat
 from blendagent.rag.store import retrieve
 from blendagent.tools.executor import execute_script
 from blendagent.tools.validator import format_issues, validate_scene
@@ -265,31 +266,59 @@ def after_critic(state: State) -> str:
     return "replan" if state.get("plan") else "write_code"
 
 
-def build_graph(use_planner: bool, use_rag: bool = False, edit: bool = False):
+def _instrument(name: str, fn, timings: list[dict], on_event: Callable[[dict], None] | None):
+    """Wrap a node: measure wall time and Groq usage, and report start/end to an optional listener (UI)."""
+    def node(state: State) -> State:
+        before, t0 = dict(USAGE), time.time()
+        if on_event:
+            on_event({"node": name, "phase": "start", "time": t0})
+        try:
+            out = fn(state)
+        except Exception as e:
+            if on_event:
+                on_event({"node": name, "phase": "error", "error": f"{type(e).__name__}: {e}",
+                          "seconds": round(time.time() - t0, 2)})
+            raise
+        entry = {"node": name, "seconds": round(time.time() - t0, 2),
+                 "groq": {k: USAGE[k] - before[k] for k in USAGE}}
+        timings.append(entry)
+        if on_event:
+            on_event({**entry, "phase": "end", "update": out})
+        return out
+    return node
+
+
+def build_graph(use_planner: bool, use_rag: bool = False, edit: bool = False,
+                timings: list[dict] | None = None, on_event: Callable[[dict], None] | None = None):
     g = StateGraph(State)
-    g.add_node("write_code", write_code)
-    g.add_node("execute", execute)
-    g.add_node("validate", validate)
-    g.add_node("critic", critic_node)
+    timings = [] if timings is None else timings
+
+    def add(name, fn):   # every node is timed (and reported to on_event, if given)
+        g.add_node(name, _instrument(name, fn, timings, on_event))
+
+    add("write_code", write_code)
+    add("execute", execute)
+    add("validate", validate)
+    add("critic", critic_node)
     first = "plan" if use_planner else "write_code"
     if edit:                          # edit mode: start from the existing plan, no retrieval
         use_planner, use_rag, first = True, False, "edit"
-        g.add_node("edit", edit_node)
+        add("edit", edit_node)
         g.add_edge("edit", "write_code")
     if use_rag:
-        g.add_node("retrieve", retrieve_node)
+        add("retrieve", retrieve_node)
         g.set_entry_point("retrieve")
         g.add_edge("retrieve", first)
     else:
         g.set_entry_point(first)
     if use_planner:
-        g.add_node("plan", plan_node)
+        add("plan", plan_node)
         g.add_edge("plan", "write_code")
-        g.add_node("replan", replan_node)
+        add("replan", replan_node)
         g.add_edge("replan", "write_code")
     g.add_edge("write_code", "execute")
     g.add_edge("execute", "validate")
-    g.add_node("react", react_node)
+    add("react", react_node)
     g.add_conditional_edges("validate", after_validate,
                             {"write_code": "write_code", "react": "react", "critic": "critic", END: END})
     g.add_conditional_edges("react", after_react, {"critic": "critic", END: END})
@@ -306,11 +335,14 @@ def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, 
                  max_code_attempts: int = 4, max_critic_rounds: int = 2,
                  initial_code: str | None = None, method: str | None = None,
                  initial_plan: dict | None = None, edit_request: str | None = None,
-                 initial_renders: dict | None = None) -> dict:
+                 initial_renders: dict | None = None,
+                 on_event: Callable[[dict], None] | None = None) -> dict:
     """Run the agent pipeline; returns the final attempt's execute result plus metadata.
 
     Edit mode (initial_plan + edit_request): the Planner changes the existing plan, then the usual
     compile -> execute -> validate -> (ReAct) -> critic loop runs on it.
+    on_event (optional, used by the UI) gets {"node", "phase": start/end/error, "seconds", "groq"} per node;
+    the same per-node timings are saved in result["timings"].
     """
     edit = bool(initial_plan and edit_request)
     state: State = {"prompt": prompt, "model": model, "use_planner": use_planner,
@@ -320,7 +352,9 @@ def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, 
         state["code"] = initial_code
     if edit:
         state.update(edit_request=edit_request, base_plan=initial_plan, base_renders=initial_renders)
-    final = build_graph(use_planner, use_rag, edit=edit).invoke(state, {"recursion_limit": 50})
+    timings: list[dict] = []
+    final = build_graph(use_planner, use_rag, edit=edit, timings=timings,
+                        on_event=on_event).invoke(state, {"recursion_limit": 50})
     result = dict(final["result"])
     result.update({
         "prompt": prompt, "model": model, "planner_model": planner_model if use_planner else None,
@@ -330,7 +364,7 @@ def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, 
         "plan": final.get("plan"), "examples": [e["id"] for e in final.get("examples") or []],
         "validation": final["validation"], "review": final.get("review"),
         "attempts": final["attempt"], "escalations": final.get("escalations", 0), "critic_rounds": final.get("critic_rounds", 0),
-        "llm_calls": final.get("llm_calls", 0), "history": final["history"],
+        "llm_calls": final.get("llm_calls", 0), "history": final["history"], "timings": timings,
     })
     with open(f"{result['out_dir']}/result.json", "w", encoding="utf-8") as f:
         json.dump(result, f, indent=2)

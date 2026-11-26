@@ -31,11 +31,11 @@ def load_result(path: str) -> dict:
     return data
 
 
-def run_edit(source: str, request: str, no_critic: bool = False) -> dict:
+def run_edit(source: str, request: str, no_critic: bool = False, on_event=None) -> dict:
     base = load_result(source)
     reset_usage()
     result = run_pipeline(base["prompt"], use_critic=not no_critic, initial_plan=base["plan"],
-                          edit_request=request, initial_renders=base.get("renders"),
+                          edit_request=request, initial_renders=base.get("renders"), on_event=on_event,
                           **({"model": base["model"]} if base.get("model") else {}),
                           **({"planner_model": base["planner_model"]} if base.get("planner_model") else {}))
     result.update(parent=base["_path"], version=base.get("version", 1) + 1,
