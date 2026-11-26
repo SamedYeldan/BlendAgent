@@ -18,7 +18,7 @@ import os
 import time
 
 from dotenv import load_dotenv
-from groq import Groq, RateLimitError
+from groq import APIConnectionError, Groq, InternalServerError, RateLimitError
 
 load_dotenv()
 
@@ -76,6 +76,11 @@ def chat(messages: list[dict], model: str = DEV_MODEL, temperature: float = 0.2,
             wait = float(e.response.headers.get("retry-after", 20)) + 1
             print(f"  (Groq rate limit, waiting {wait:.0f}s)", flush=True)
             time.sleep(wait)
+        except (APIConnectionError, InternalServerError):   # dropped connection / 5xx: retry, do not lose the run
+            if attempt == retries:
+                raise
+            print("  (Groq connection problem, retrying in 15s)", flush=True)
+            time.sleep(15)
     return ""
 
 
@@ -98,4 +103,9 @@ def chat_tools(messages: list[dict], tools: list[dict], model: str = DEV_MODEL, 
             wait = float(e.response.headers.get("retry-after", 20)) + 1
             print(f"  (Groq rate limit, waiting {wait:.0f}s)", flush=True)
             time.sleep(wait)
+        except (APIConnectionError, InternalServerError):   # dropped connection / 5xx: retry, do not lose the run
+            if attempt == retries:
+                raise
+            print("  (Groq connection problem, retrying in 15s)", flush=True)
+            time.sleep(15)
     return None
