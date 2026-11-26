@@ -24,7 +24,8 @@ from langgraph.graph import END, StateGraph
 from blendagent.agents.critic import critique
 from blendagent.agents.plan_compiler import compile_plan
 from blendagent.agents.react_coder import describe_failure, react_fix
-from blendagent.agents.planner import edit_plan, make_plan, plan_diff, plan_to_text, revise_plan
+from blendagent.agents.planner import (edit_plan, identify, make_plan, plan_diff, plan_to_text, revise_plan,
+                                       subject_of)
 from blendagent.codegen import HELPERS_PROMPT, SYSTEM_PROMPT, extract_code
 from blendagent.llm import DEV_MODEL, FINAL_MODEL, USAGE, chat
 from blendagent.rag.store import retrieve
@@ -58,6 +59,8 @@ class State(TypedDict, total=False):
     edit_request: str | None   # edit mode: change asked for on an existing plan
     base_plan: dict | None     # edit mode: the plan before the change
     base_renders: dict | None  # edit mode: renders of the version before the change (critic compares)
+    subject: dict | None       # what the request means: {"english_name", "features"} (identify / plan)
+    stuck: bool                # the ReAct Coder kept hitting the same failures -> fix the plan instead
 
 
 # ---------- helpers ----------
@@ -108,20 +111,38 @@ def _examples_text(examples: list[dict], full_code: bool) -> str:
 
 # ---------- nodes ----------
 
+TURKISH_CHARS = set("çğıöşüÇĞİÖŞÜ")
+
+
 def retrieve_node(state: State) -> State:
-    examples = retrieve(state["prompt"], k=2)
-    return {"examples": examples,
-            "history": _log(state, step="retrieve", hits=[(e["id"], e["distance"]) for e in examples])}
+    """RAG lookup. The library is indexed in English: when the request finds nothing (or is clearly Turkish),
+    one small call names the object in English (+ its defining features) and the lookup uses that name."""
+    prompt, out = state["prompt"], {}
+    examples = retrieve(prompt, k=2)
+    subject = None
+    if not examples or TURKISH_CHARS & set(prompt):
+        subject = identify(prompt)
+        out["llm_calls"] = state.get("llm_calls", 0) + 1
+        if subject:
+            examples = retrieve(subject["english_name"], k=2) or examples
+            out["subject"] = subject
+    out.update(examples=examples,
+               history=_log(state, step="retrieve", hits=[(e["id"], e["distance"]) for e in examples],
+                            subject=subject))
+    return out
 
 
 def plan_node(state: State) -> State:
     hints = _examples_text(state.get("examples") or [], full_code=False) or None
-    out = make_plan(state["prompt"], model=state.get("planner_model") or state.get("model", DEV_MODEL), hints=hints)
+    out = make_plan(state["prompt"], model=state.get("planner_model") or state.get("model", DEV_MODEL), hints=hints,
+                    subject=state.get("subject"))
     plan = out["plan"] if out["plan"] and out["plan"].get("parts") else None
     return {"plan": plan, "plan_text": plan_to_text(plan) if plan else None,
+            "subject": subject_of(plan, state.get("subject")),
             "llm_calls": state.get("llm_calls", 0) + out["llm_calls"],
             "history": _log(state, step="plan", parts=len(plan["parts"]) if plan else 0,
-                            plan_problems=out["problems"])}
+                            plan_problems=out["problems"], snapped=out.get("snapped"),
+                            subject=subject_of(plan, state.get("subject")))}
 
 
 def edit_node(state: State) -> State:
@@ -188,13 +209,14 @@ def react_node(state: State) -> State:
                     describe_failure(r, errors), r["objects"], model=state.get("model", DEV_MODEL),
                     escalation_model=(state.get("escalation_model") or FINAL_MODEL)
                     if state.get("allow_escalation", True) else None)
-    new = {"code": out["code"], "attempt": state["attempt"] + 1, "review": None,
+    new = {"code": out["code"], "attempt": state["attempt"] + 1, "review": None, "stuck": bool(out.get("stuck")),
            "llm_calls": state.get("llm_calls", 0) + out["llm_calls"],
            "escalations": state.get("escalations", 0) + int(out["escalated"])}
     if out["result"] is not None:   # the agent ran code at least once
         new["result"], new["validation"] = out["result"], out["validation"]
     res, val = new.get("result", r), new.get("validation", v)
     new["history"] = _log(state, step="react", attempt=new["attempt"], fixed=out["fixed"], steps=out["steps"],
+                          stuck=bool(out.get("stuck")),
                           trace=out["trace"], executed=res["success"], valid=val["ok"], out_dir=res["out_dir"],
                           issues=[i["check"] for i in val["issues"] if i["severity"] == "error"])
     return new
@@ -216,21 +238,29 @@ def validate(state: State) -> State:
 
 def critic_node(state: State) -> State:
     rev = critique(state["result"]["renders"], state["prompt"], state.get("plan_text"),
-                   edit_request=state.get("edit_request"), before_renders=state.get("base_renders"))
+                   edit_request=state.get("edit_request"), before_renders=state.get("base_renders"),
+                   subject=subject_of(state.get("plan"), state.get("subject")))
     return {"review": rev, "critic_rounds": state.get("critic_rounds", 0) + 1,
             "history": _log(state, step="critic", attempt=state["attempt"], approved=rev["approved"],
                             score=rev["score"], issues=rev["issues"], model=rev.get("model"),
-                            skipped=rev.get("skipped"))}
+                            skipped=rev.get("skipped"), identified_as=rev.get("identified_as"),
+                            matches_request=rev.get("matches_request"))}
 
 
 def replan_node(state: State) -> State:
-    issues = state["review"]["issues"]
+    review = state.get("review")
+    if review and not review.get("approved"):
+        issues = review["issues"]
+    else:   # the ReAct Coder got stuck: the geometry checks contradict the plan, so fix the plan
+        errors = [i for i in state["validation"]["issues"] if i["severity"] == "error"]
+        issues = [f"Geometry check '{e['check']}': {e['message']}" for e in errors] or ["The model failed its checks."]
+        issues.append("Make every part rest on / attach to what supports it, with consistent sizes and positions.")
     if state.get("edit_request"):     # keep the requested change while fixing the critic's issues
         issues = issues + [f"Keep the user's requested change applied: {state['edit_request']}"]
     out = revise_plan(state["prompt"], state["plan"], issues,
                       model=state.get("planner_model") or state.get("model", DEV_MODEL))
     plan = out["plan"] if out["plan"] and out["plan"].get("parts") else state["plan"]
-    return {"plan": plan, "plan_text": plan_to_text(plan), "code": "",      # recompile from the new plan
+    return {"plan": plan, "plan_text": plan_to_text(plan), "code": "", "stuck": False,   # recompile the new plan
             "llm_calls": state.get("llm_calls", 0) + out["llm_calls"],
             "history": _log(state, step="replan", parts=len(plan["parts"]), plan_problems=out["problems"])}
 
@@ -254,6 +284,9 @@ def after_validate(state: State) -> str:
 
 def after_react(state: State) -> str:
     if not (state["result"]["success"] and state["validation"]["ok"]):
+        # Stuck on the same failures: the plan itself is probably inconsistent -> let the Planner fix it.
+        if state.get("stuck") and state.get("plan") and _can_retry(state):
+            return "replan"
         return END     # the agent already used its step budget
     if state.get("use_critic") and state.get("critic_rounds", 0) < state.get("max_critic_rounds", 2):
         return "critic"
@@ -321,7 +354,8 @@ def build_graph(use_planner: bool, use_rag: bool = False, edit: bool = False,
     add("react", react_node)
     g.add_conditional_edges("validate", after_validate,
                             {"write_code": "write_code", "react": "react", "critic": "critic", END: END})
-    g.add_conditional_edges("react", after_react, {"critic": "critic", END: END})
+    g.add_conditional_edges("react", after_react, {"critic": "critic", END: END,
+                                                   **({"replan": "replan"} if use_planner else {})})
     routes = {"write_code": "write_code", END: END}
     if use_planner:
         routes["replan"] = "replan"

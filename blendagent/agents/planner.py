@@ -33,9 +33,16 @@ Coordinate rules: metres, Z is up, the floor is z = 0, the object is centred at 
 "front" of the object faces -Y. Use realistic real-world sizes. Parts that touch must really touch
 (e.g. a leg top z equals the seat bottom z). Things resting on the floor have bottom z = 0.
 
+The request may be in any language (e.g. Turkish "kadeh" = wine glass, "3'lü koltuk" = three-seat sofa):
+first decide which real object it is. Put its English name in "english_name" and 3-6 short visual features
+that make it recognisable in "defining_features", including what it must NOT have (e.g. a wine glass: wide
+bowl, thin stem, round flat foot, no handle). The parts must show every defining feature.
+
 Return ONLY a JSON object, no text around it, e.g. for a watering can:
 {
   "object": "WateringCan",
+  "english_name": "watering can",
+  "defining_features": ["round tank", "long thin spout rising from the lower front", "arched handle over the top"],
   "overall_dimensions": [0.42, 0.2, 0.3],
   "parts": [
     {"name": "Body", "primitive": "lathe", "base_xy": [0, 0],
@@ -85,6 +92,107 @@ def normalize_plan(plan: dict) -> dict:
         except (TypeError, ValueError, IndexError):
             pass                                  # check_plan reports the malformed part
     return plan
+
+
+IDENTIFY_PROMPT = """The user wants a 3D model of: "{prompt}". The request may be in any language (e.g. Turkish).
+Which real-world object is it? Return ONLY JSON:
+{{"english_name": "short English name", "features": ["3-6 short visual features that make it recognisable,
+including what it must NOT have"]}}
+Example for "kadeh": {{"english_name": "wine glass", "features": ["wide rounded bowl", "thin tall stem",
+"round flat foot", "no handle"]}}"""
+
+
+def identify(prompt: str, model: str = DEV_MODEL) -> dict | None:
+    """What object a (possibly non-English) request means: {"english_name", "features"} or None.
+    Used for retrieval and as the reference the Planner and the Critic check against (one small call)."""
+    try:
+        data = _extract_json(chat([{"role": "user", "content": IDENTIFY_PROMPT.format(prompt=prompt)}],
+                                  model=model, max_tokens=1500))
+        name = str(data.get("english_name") or "").strip()
+        feats = [str(f) for f in data.get("features") or []][:6]
+        return {"english_name": name, "features": feats} if name else None
+    except (ValueError, json.JSONDecodeError, AttributeError):
+        return None
+
+
+def subject_of(plan: dict | None, subject: dict | None = None) -> dict | None:
+    """The object the user asked for: the identify() result, else what the Planner wrote into the plan."""
+    if subject and subject.get("english_name"):
+        return subject
+    if plan and plan.get("english_name"):
+        return {"english_name": plan["english_name"], "features": list(plan.get("defining_features") or [])}
+    return None
+
+
+def subject_text(subject: dict | None) -> str:
+    if not subject:
+        return ""
+    feats = "; ".join(subject.get("features") or [])
+    return f"The request means: {subject['english_name']}" + (f" (it must have: {feats})" if feats else "") + "."
+
+
+def _shift_z(p: dict, dz: float) -> None:
+    if p.get("primitive") == "lathe" and p.get("profile"):
+        p["profile"] = [[q[0], round(float(q[1]) + dz, 4)] for q in p["profile"]]
+    elif p.get("primitive") == "curve" and p.get("points"):
+        p["points"] = [[q[0], q[1], round(float(q[2]) + dz, 4)] for q in p["points"]]
+    p["location"] = [p["location"][0], p["location"][1], round(p["location"][2] + dz, 4)]
+
+
+def snap_supports(plan: dict) -> list[str]:
+    """Deterministic fix for common Planner mistakes in WHAT RESTS ON WHAT (no LLM):
+    - a part placed at the wrong height on its support (a seat on the floor between its legs): it is put on the
+      support's top when the support's footprint lies inside the part's footprint (the part is wider than what
+      holds it up). Side-attached parts (drawers, armrests on a frame side, handles) are left alone;
+    - a "floor" part with legs standing inside its footprint that pierce it (a sofa base on the floor while its
+      legs stick up through it): it is lifted onto the legs;
+    - every part resting on a moved part moves with it (cushions, backrest, handles), so nothing gets detached.
+    Returns a note per moved part."""
+    normalize_plan(plan)
+    parts = {p["name"]: p for p in plan.get("parts", [])
+             if len(p.get("location", [])) == 3 and len(p.get("dimensions", [])) == 3}
+    notes, done, moved = [], set(), {}
+
+    def inside(inner, outer):
+        (imin, imax), (omin, omax) = _box(inner), _box(outer)
+        return all(omin[i] - 0.01 <= imin[i] and imax[i] <= omax[i] + 0.01 for i in range(2))
+
+    def shift(name, dz, why):
+        _shift_z(parts[name], dz)
+        moved[name] = moved.get(name, 0.0) + dz
+        if why:
+            notes.append(why)
+
+    def place(name, depth=0):
+        if name in done or depth > 30:
+            return
+        done.add(name)
+        p = parts[name]
+        sup = p.get("supported_by")
+        if sup in (None, "", "floor") or sup not in parts:
+            if p.get("primitive") == "curve":
+                return
+            bottom = _box(p)[0][2]
+            legs = [q for n, q in parts.items() if n != name and q.get("supported_by") in (None, "", "floor")
+                    and q.get("primitive") != "curve" and inside(q, p) and _box(q)[1][2] > bottom + 0.02]
+            if len(legs) >= 2:
+                top = max(_box(q)[1][2] for q in legs)
+                shift(name, top - bottom, f"'{name}' lifted onto its legs (bottom z {bottom:.3f} -> {top:.3f})")
+                p["supported_by"] = max(legs, key=lambda q: _box(q)[1][2])["name"]
+            return
+        place(sup, depth + 1)                        # supports first, so chains (top on seat on legs) work
+        if moved.get(sup):
+            shift(name, moved[sup], "")              # follow the support
+        if p.get("primitive") == "curve":
+            return
+        s = parts[sup]
+        bottom, s_top = _box(p)[0][2], _box(s)[1][2]
+        if inside(s, p) and abs(bottom - s_top) > 0.03:
+            shift(name, s_top - bottom, f"'{name}' moved onto '{sup}' (bottom z {bottom:.3f} -> {s_top:.3f})")
+
+    for n in list(parts):
+        place(n)
+    return notes
 
 
 HOLLOW_WORDS = ("mug", "cup", "glass", "vase", "bowl", "pot", "jar", "bucket", "planter", "basket")
@@ -247,26 +355,39 @@ def check_plan(plan: dict, prompt: str | None = None) -> list[str]:
                 problems.append(f"'{a}' and '{b}' overlap by {100 * ov / small:.0f}% of the smaller part; "
                                 "move them apart.")
     problems += check_shapes(plan, prompt)
+    # Orientation: the front faces -Y, so a backrest / headboard belongs on the +Y side.
+    xs = [p for p in parts.values() if len(p.get("location", [])) == 3]
+    if xs:
+        y_mid = sum(p["location"][1] for p in xs) / len(xs)
+        for p in xs:
+            n = p["name"].lower().replace("_", "")
+            if any(k in n for k in ("backrest", "headboard")) and p["location"][1] < y_mid - 0.02:
+                problems.append(f"'{p['name']}' is on the FRONT side (y={p['location'][1]:.2f}); the front faces -Y, "
+                                "so a back rest belongs at the back (+Y). Mirror its y position.")
     return problems
 
 
 def make_plan(prompt: str, model: str = DEV_MODEL, max_attempts: int = 3,
-              hints: str | None = None) -> dict:
-    """Return {"plan": dict, "problems": [...], "llm_calls": n}.
+              hints: str | None = None, subject: dict | None = None) -> dict:
+    """Return {"plan": dict, "problems": [...], "llm_calls": n, "snapped": [...]}.
 
     hints: optional design notes from the RAG library (how similar objects are built).
+    subject: optional identify() result (what the request means), so a non-English word is not misread.
     """
     user = f"Plan: {prompt}"
+    if subject:
+        user += "\n" + subject_text(subject)
     if hints:
         user += "\n\nDesign notes from tested models of similar objects:\n" + hints
     messages = [{"role": "system", "content": PLANNER_PROMPT},
                 {"role": "user", "content": user}]
-    plan, problems, calls = None, ["not planned yet"], 0
+    plan, problems, calls, snapped = None, ["not planned yet"], 0, []
     for _ in range(max_attempts):
         reply = chat(messages, model=model, max_tokens=4000)
         calls += 1
         try:
             plan = _extract_json(reply)
+            snapped = snap_supports(plan)
             problems = check_plan(plan, prompt)
         except (ValueError, json.JSONDecodeError, KeyError, TypeError) as e:
             problems = [f"Invalid JSON plan: {e}"]
@@ -275,12 +396,14 @@ def make_plan(prompt: str, model: str = DEV_MODEL, max_attempts: int = 3,
         messages += [{"role": "assistant", "content": reply},
                      {"role": "user", "content": "Fix these problems and return the full JSON again:\n- "
                                                  + "\n- ".join(problems)}]
-    return {"plan": plan, "problems": problems, "llm_calls": calls}
+    return {"plan": plan, "problems": problems, "llm_calls": calls, "snapped": snapped}
 
 
 def plan_to_text(plan: dict) -> str:
     """Compact plan description to put into the Coder's prompt."""
     lines = [f"Object: {plan.get('object')}  overall size {plan.get('overall_dimensions')} m"]
+    if plan.get("english_name"):
+        lines.append(subject_text(subject_of(plan)))
     for p in plan.get("parts", []):
         prim = p.get("primitive", "cube")
         sup, notes = p.get("supported_by", "floor"), p.get("notes", "")
@@ -309,13 +432,15 @@ def revise_plan(prompt: str, plan: dict, reviewer_issues: list[str], model: str 
     messages = [{"role": "system", "content": PLANNER_PROMPT},
                 {"role": "user", "content": f"Plan: {prompt}"},
                 {"role": "assistant", "content": json.dumps(plan)},
-                {"role": "user", "content": "A model was built exactly from this plan and a reviewer looked at "
-                                            "renders of it. Fix the PLAN so these problems go away, keep what "
-                                            "was fine, and return the full JSON again:\n- "
+                {"role": "user", "content": "A model was built exactly from this plan and checked (a reviewer "
+                                            "looked at renders, or geometry checks failed). Fix the PLAN so these "
+                                            "problems go away, keep what was fine, and return the full JSON "
+                                            "again:\n- "
                                             + "\n- ".join(reviewer_issues)}]
     reply = chat(messages, model=model, max_tokens=4000)
     try:
         new_plan = _extract_json(reply)
+        snap_supports(new_plan)
         problems = check_plan(new_plan, prompt)
     except (ValueError, json.JSONDecodeError, KeyError, TypeError) as e:
         return {"plan": plan, "problems": [f"Invalid revised plan: {e}"], "llm_calls": 1}
@@ -394,6 +519,7 @@ def rewrite_plan(prompt: str, plan: dict, edit_request: str, model: str = DEV_MO
         calls += 1
         try:
             new_plan = _extract_json(reply)
+            snap_supports(new_plan)
             problems = check_plan(new_plan, prompt)
         except (ValueError, json.JSONDecodeError, KeyError, TypeError) as e:
             new_plan, problems = None, [f"Invalid JSON plan: {e}"]

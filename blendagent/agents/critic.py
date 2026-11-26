@@ -42,18 +42,25 @@ def _call_with_timeout(fn, timeout, **kwargs):
 # Tried in order; on quota / availability errors we fall back to the next one.
 DEFAULT_MODELS = ["gemini-3.5-flash", "gemini-3.5-flash-lite"]
 
-CRITIC_PROMPT = """You are a strict 3D modeling reviewer. The user asked for: "{prompt}".
+CRITIC_PROMPT = """You are a strict 3D modeling reviewer. The user asked for: "{prompt}".{subject}
 You see three orthographic Blender renders of the result: FRONT (from the front, X to the right,
 Z up), SIDE (from the right side, Y to the right = towards the back, Z up), TOP (looking down, X right, Y up)
 and ISO (3/4 view from front-right-above). Orthographic views hide parts behind other parts
 (e.g. back legs behind front legs): use the ISO view before saying something is missing.
-{plan_text}
 Judge ONLY the shape/structure (there are no materials or colours, ignore grey look and simple primitives).
 Check: is it recognisable as the requested object, are proportions realistic, do parts connect
 properly, are there parts poking through other parts, floating, missing or clearly misplaced?
 
+FIRST, before using any plan, look only at the images and name the object you actually see
+("identified_as", e.g. "mug with a handle"). Then decide "matches_request": is it really the requested
+object (the request may be in Turkish, e.g. "kadeh" = wine glass), with its defining features? A different
+object of the same family (a mug instead of a wine glass, a stool instead of a chair) does NOT match, even if
+it follows the plan: the plan itself can be wrong.
+
 Return ONLY JSON:
-{{"approved": true/false, "score": 1-10, "issues": ["short concrete problem + how to fix it", ...]}}
+{{"identified_as": "what you see", "matches_request": true/false, "approved": true/false, "score": 1-10,
+"issues": ["short concrete problem + how to fix it", ...]}}
+If matches_request is false: approved false, score at most 3, and the first issue says what is missing.
 Approve (true) when score >= 7 and no serious structural problem. Max 5 issues."""
 
 
@@ -80,7 +87,8 @@ set approved false and say so in issues.
 
 
 def critique(render_paths: dict, prompt: str, plan_text: str | None = None,
-             edit_request: str | None = None, before_renders: dict | None = None) -> dict:
+             edit_request: str | None = None, before_renders: dict | None = None,
+             subject: dict | None = None) -> dict:
     """Return {"approved": bool, "score": int, "issues": [str], "model": str}.
 
     render_paths: {"front", "side", "top", "iso": png path} as returned by execute_script.
@@ -88,9 +96,14 @@ def critique(render_paths: dict, prompt: str, plan_text: str | None = None,
     from google.genai import types
 
     client = _client()
-    text = CRITIC_PROMPT.format(
-        prompt=prompt,
-        plan_text=f"The intended part plan was:\n{plan_text}\n" if plan_text else "")
+    subj = ""
+    if subject and subject.get("english_name"):
+        feats = "; ".join(subject.get("features") or [])
+        subj = (f' This means: {subject["english_name"]}.' + (f" Defining features that must be visible: {feats}."
+                                                               if feats else ""))
+    text = CRITIC_PROMPT.format(prompt=prompt, subject=subj)
+    if edit_request:   # (this check was defined but never sent before)
+        text += "\n" + EDIT_CHECK.format(edit=edit_request)
     contents = [text]
     for view in ("front", "side", "top", "iso"):
         if view in render_paths:
@@ -102,6 +115,9 @@ def critique(render_paths: dict, prompt: str, plan_text: str | None = None,
                 contents += [f"BEFORE the edit, {view.upper()} view:",
                              types.Part.from_bytes(data=f.read(), mime_type="image/png")]
 
+    if plan_text:   # given last, so the object is named from the images before the plan is read
+        contents.append("The intended part plan (use it only after naming what you see; it may itself be "
+                        f"wrong):\n{plan_text}")
     last_error = None
     for model in _models():
         for attempt in range(2):
@@ -112,10 +128,19 @@ def critique(render_paths: dict, prompt: str, plan_text: str | None = None,
                                                        response_mime_type="application/json"))
                 m = re.search(r"\{.*\}", resp.text or "", re.DOTALL)
                 data = json.loads(m.group(0)) if m else {}
-                return {"approved": bool(data.get("approved", False)),
-                        "score": int(data.get("score", 0) or 0),
-                        "issues": [str(i) for i in data.get("issues", [])][:5],
-                        "model": model}
+                out = {"approved": bool(data.get("approved", False)),
+                       "score": int(data.get("score", 0) or 0),
+                       "issues": [str(i) for i in data.get("issues", [])][:5],
+                       "identified_as": data.get("identified_as"),
+                       "matches_request": data.get("matches_request"),
+                       "model": model}
+                if out["matches_request"] is False:   # enforce the blind check, whatever the score says
+                    out["approved"], out["score"] = False, min(out["score"], 3)
+                    if not any(str(out["identified_as"] or "?") in i for i in out["issues"]):
+                        out["issues"].insert(0, f"Looks like a {out['identified_as']}, not the requested "
+                                                f"{(subject or {}).get('english_name') or prompt}.")
+                    out["issues"] = out["issues"][:5]
+                return out
             except Exception as e:  # quota, overload, bad JSON -> retry / next model
                 last_error = e
                 msg = str(e)

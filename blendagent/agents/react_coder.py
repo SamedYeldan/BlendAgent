@@ -112,6 +112,7 @@ def react_fix(prompt: str, plan_text: str | None, plan: dict | None, code: str, 
     trace: list[dict] = []
     best = {"code": code, "result": None, "validation": None}
     last_fail, repeats, escalated = failure, 0, False
+    seen: dict[tuple, int] = {}   # how often each set of failed checks came back (also when alternating)
 
     for step in range(1, max_steps + 1):
         use_model = escalation_model if repeats >= 1 and escalation_model else model
@@ -155,10 +156,21 @@ def react_fix(prompt: str, plan_text: str | None, plan: dict | None, code: str, 
                 return {"fixed": True, "code": new_code, "result": r, "validation": v, "steps": step,
                         "llm_calls": step, "trace": trace, "escalated": escalated}
             fail = describe_failure(r, errors)
-            repeats = repeats + 1 if fail == last_fail else 0
+            sig = ("crash",) if not r["success"] else tuple(sorted({e["check"] for e in errors}))
+            seen[sig] = seen.get(sig, 0) + 1
+            # Escalate when a failure repeats, also when two failures alternate (A, B, A).
+            repeats = repeats + 1 if (fail == last_fail or seen[sig] >= 2) else 0
             last_fail, latest, objects = fail, fail, r["objects"]
             outcome = ("crash: " + (r.get("error") or "").strip().splitlines()[-1][:120]) if not r["success"] \
-                else "checks failed: " + ", ".join(sorted({e["check"] for e in errors}))
+                else "checks failed: " + ", ".join(sig)
+            if r["success"] and (seen[sig] >= 3 or (escalated and seen[sig] >= 2 and step >= 4)):
+                # Even the strong model keeps landing on the same geometry failures: the plan itself is
+                # likely inconsistent (e.g. a part placed where its supports cannot hold it). Stop; replan.
+                entry["outcome"] = outcome + " (stuck)"
+                trace.append(entry)
+                return {"fixed": False, "code": best["code"], "result": best["result"],
+                        "validation": best["validation"], "steps": step, "llm_calls": step, "trace": trace,
+                        "escalated": escalated, "stuck": True}
         elif name == "search_examples":
             hits = retrieve(args.get("query") or prompt, k=1)
             if hits:
@@ -178,4 +190,6 @@ def react_fix(prompt: str, plan_text: str | None, plan: dict | None, code: str, 
         summaries.append(_summary(step, name, args, outcome))
 
     return {"fixed": False, "code": best["code"], "result": best["result"], "validation": best["validation"],
-            "steps": max_steps, "llm_calls": max_steps, "trace": trace, "escalated": escalated}
+            "steps": max_steps, "llm_calls": max_steps, "trace": trace, "escalated": escalated,
+            # out of steps on geometry failures (code runs): the plan may be the problem -> replan
+            "stuck": bool(best["result"] and best["result"]["success"])}

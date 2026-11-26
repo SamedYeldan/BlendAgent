@@ -107,6 +107,8 @@ class PipeState:
         if node == "retrieve":
             hits = info.get("hits") or []
             det = ", ".join(f"{h[0]} ({h[1]:.2f})" for h in hits[:2]) or "uygun örnek yok"
+            if info.get("subject"):
+                det = f"anlam: {info['subject'].get('english_name')} · " + det
             icon, title, n["detail"] = "📚", "RAG benzer örnek buldu", (hits[0][0][:16] if hits else "boş")
             kind = "good" if hits else "warn"
         elif node in ("plan", "replan"):
@@ -172,6 +174,8 @@ class PipeState:
                 icon = "👁️"
                 title = f"Critic {'onayladı' if ok else 'reddetti'} · {self.score}/10"
                 det = (info.get("issues") or ["görsel olarak doğru"])[0][:140]
+                if info.get("identified_as"):
+                    det = f"gördüğü: {info['identified_as']} · " + det
                 n["detail"] = f"{self.score}/10 {'✓' if ok else '✗'}"
         n["status"] = status
         self.prev_graph, self.changed = node, v

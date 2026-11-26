@@ -24,7 +24,10 @@ def part_code(p: dict) -> list[str]:
     if prim == "lathe":
         bx, by = (p.get("base_xy") or [0, 0])[:2]
         prof = "[" + ", ".join(f"({_f(r)}, {_f(z)})" for r, z in p["profile"]) + "]"
-        return [f"lathe({n}, {prof}, location=({_f(bx)}, {_f(by)}, 0), thickness={_f(p.get('thickness', 0) or 0)})"]
+        # A profile that ends back on the axis is a closed SOLID (seat disc, knob): a wall thickness would
+        # open its top and grow it outwards (wrong size), so thickness only applies to open vessels.
+        thick = 0 if float(p["profile"][-1][0]) < 1e-6 else (p.get("thickness", 0) or 0)
+        return [f"lathe({n}, {prof}, location=({_f(bx)}, {_f(by)}, 0), thickness={_f(thick)})"]
     if prim == "curve":
         pts = "[" + ", ".join(_vec(q) for q in p["points"]) + "]"
         r = p.get("radius", 0.01)
