@@ -40,10 +40,13 @@ def _call_with_timeout(fn, timeout, **kwargs):
     return box["value"]
 
 # Tried in order; on quota / availability errors we fall back to the next one.
-DEFAULT_MODELS = ["gemini-3.5-flash", "gemini-3.5-flash-lite"]
+DEFAULT_MODELS = ["gemini-3.5-flash", "gemini-3.8-flash", "gemini-3.7-flash"]   # full models, best first
+# When no full model answers (daily quota gone / overloaded), two DIFFERENT lite models judge independently and
+# the stricter verdict wins: a single lite model was too lenient and noisy (it gave 9/10 to a broken chair).
+LITE_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
 APPROVE_SCORE = 8   # raised from 7: "valid but crude" results were approved before
 LITE_APPROVE_SCORE = 9   # the lite fallback is more lenient: it must be very sure to approve
-ATTEMPTS = {"gemini-3.5-flash": 4}   # flash is often overloaded (503) but judges much better than lite: be patient
+ATTEMPTS = {"gemini-3.5-flash": 3, "gemini-3.8-flash": 2, "gemini-3.7-flash": 2}   # flash is often overloaded (503) but judges much better than lite: be patient
 
 CRITIC_PROMPT = """You are a strict 3D modeling reviewer. The user asked for: "{prompt}".{subject}
 You see three orthographic Blender renders of the result: FRONT (from the front, X to the right,
@@ -103,6 +106,24 @@ front-view outline read from the photos as [[relative height 0..1, width as a fr
 def critique(render_paths: dict, prompt: str, plan_text: str | None = None,
              edit_request: str | None = None, before_renders: dict | None = None,
              subject: dict | None = None, reference_images: list[str] | None = None) -> dict:
+    """Return {"approved", "score", "issues", "model", ...}. Full Gemini model first; lite ensemble as fallback."""
+    kw = dict(plan_text=plan_text, edit_request=edit_request, before_renders=before_renders, subject=subject,
+              reference_images=reference_images)
+    full = _critique_with(render_paths, prompt, models=_models(), **kw)
+    if full.get("model"):
+        return full
+    votes = [v for v in (_critique_with(render_paths, prompt, models=[m], **kw) for m in LITE_MODELS) if v.get("model")]
+    if not votes:
+        return full                                   # nothing answered: "skipped"
+    worst = min(votes, key=lambda v: v["score"])
+    issues = list(dict.fromkeys(i for v in sorted(votes, key=lambda v: v["score"]) for i in v["issues"]))[:5]
+    return {**worst, "approved": all(v["approved"] for v in votes), "issues": issues,
+            "model": " + ".join(v["model"] for v in votes), "votes": [v["score"] for v in votes]}
+
+
+def _critique_with(render_paths: dict, prompt: str, models: list[str], plan_text: str | None = None,
+                   edit_request: str | None = None, before_renders: dict | None = None,
+                   subject: dict | None = None, reference_images: list[str] | None = None) -> dict:
     """Return {"approved": bool, "score": int, "issues": [str], "model": str}.
 
     render_paths: {"front", "side", "top", "iso": png path} as returned by execute_script.
@@ -140,7 +161,7 @@ def critique(render_paths: dict, prompt: str, plan_text: str | None = None,
         contents.append("The intended part plan (use it only after naming what you see; it may itself be "
                         f"wrong):\n{plan_text}")
     last_error = None
-    for model in _models():
+    for model in models:
         for attempt in range(ATTEMPTS.get(model, 2)):
             try:
                 resp = _call_with_timeout(
@@ -169,8 +190,8 @@ def critique(render_paths: dict, prompt: str, plan_text: str | None = None,
                 last_error = e
                 msg = str(e)
                 if "429" in msg or "RESOURCE_EXHAUSTED" in msg:
-                    if "PerDay" in msg or "per day" in msg.lower():
-                        break   # daily quota gone: go to the next model
+                    if "PerDay" in msg or "per day" in msg.lower() or "exceeded your current quota" in msg:
+                        break   # quota gone: go to the next model
                     time.sleep(15)
                 elif ("503" in msg or "UNAVAILABLE" in msg) and attempt < ATTEMPTS.get(model, 2) - 1:
                     time.sleep(10 * (attempt + 1))   # overloaded: wait and retry, the full model judges better
