@@ -185,6 +185,10 @@ ADAPT_RULES = """Adapt it into the requested object:
   object stands on z = 0 (nothing below, nothing floating), front faces -Y, descriptive part names, parts that
   touch really touch, moderate polygon count.
 - Smooth, believable shapes (bevelled edges, curved profiles), not raw boxes.
+- Round turned parts (glasses, vases, bottles, bowls, lamp bodies, legs of round tables): use the PREDEFINED
+  lathe(name, profile, location=(x, y, 0), thickness=0.0) helper - it draws a smooth curve through your
+  (radius, z) points, so give 8-14 points that follow the real outline (bulges, waist, flared rim) instead of a
+  few straight segments. If the example defines its own lathe(), delete that definition and use the predefined one.
 - Realistic MATERIALS on every part with the predefined helper (do not define it yourself):
   paint(objects, name, color, roughness=0.5, metallic=0.0, glass=False, kind=None)
   kind="wood" (grain), "fabric" (weave), "metal" (brushed); glass=True for clear glass. Examples:

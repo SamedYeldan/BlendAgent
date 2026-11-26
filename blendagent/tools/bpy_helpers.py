@@ -40,7 +40,35 @@ def box(name, size, center, bevel=0.0, rotation=(0.0, 0.0, 0.0)):
     return obj
 
 
-def lathe(name, profile, location=(0.0, 0.0, 0.0), thickness=0.0, steps=48):
+def smooth_profile(profile, per_segment=8):
+    """Catmull-Rom curve through the profile points: a few control points become a smooth outline (no facets).
+    Points on the axis (radius 0) and the flat base row stay exact; nothing dips below the lowest point."""
+    pts = [(float(r), float(z)) for r, z in profile]
+    if len(pts) < 3:
+        return pts
+    zmin = min(z for _, z in pts)
+    out = []
+    ext = [pts[0]] + pts + [pts[-1]]
+    for i in range(1, len(ext) - 2):
+        p0, p1, p2, p3 = ext[i - 1], ext[i], ext[i + 1], ext[i + 2]
+        flat = abs(p1[1] - p2[1]) < 1e-6 and (p1[0] < 1e-6 or p2[0] < 1e-6)   # flat base / cap: keep straight
+        for k in range(per_segment):
+            t = k / per_segment
+            if flat:
+                r = p1[0] + (p2[0] - p1[0]) * t
+                z = p1[1]
+            else:
+                t2, t3 = t * t, t * t * t
+                r = 0.5 * (2 * p1[0] + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2
+                           + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3)
+                z = 0.5 * (2 * p1[1] + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2
+                           + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3)
+            out.append((max(r, 0.0), max(z, zmin)))
+    out.append(pts[-1])
+    return out
+
+
+def lathe(name, profile, location=(0.0, 0.0, 0.0), thickness=0.0, steps=64, smooth=True):
     """Revolve a profile around the vertical axis (like a potter's wheel).
 
     profile: list of (radius, z) points, radius = distance from the axis, z = height (added to location z).
@@ -50,9 +78,12 @@ def lathe(name, profile, location=(0.0, 0.0, 0.0), thickness=0.0, steps=48):
         the axis at the bottom and ending at the rim, and set thickness (wall, metres), e.g.
         [(0, 0), (0.05, 0), (0.06, 0.12)] with thickness=0.004.
     location: (x, y, z) of the axis bottom.
-    Use 6-12 points along curved parts of the outline (e.g. a belly or a neck) for a smooth silhouette.
+    Use 6-12 points along curved parts of the outline (e.g. a belly or a neck): with smooth=True (default) a
+    smooth curve is drawn through them, so the result has no facets.
     """
     profile = [(float(r), float(z)) for r, z in profile]
+    if smooth:
+        profile = smooth_profile(profile)
     if thickness:
         # An open vessel must not be closed at the top: drop trailing points that return to the axis.
         while len(profile) > 2 and profile[-1][0] < 1e-6:
@@ -93,7 +124,7 @@ def tube(name, points, radius):
     return bpy.context.active_object
 
 
-HELPER_NAMES = ("box", "lathe", "tube", "soft_box", "taper", "paint")
+HELPER_NAMES = ("box", "lathe", "tube", "soft_box", "taper", "paint", "smooth_profile")
 
 
 def soft_box(name, size, center, roundness=0.25, rotation=(0.0, 0.0, 0.0)):
