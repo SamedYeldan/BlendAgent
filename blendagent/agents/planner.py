@@ -26,6 +26,8 @@ Part types ("primitive"):
   curves). Solid part: start and end the profile at radius 0. Open hollow vessel (cup, bowl, vase opening):
   give only the outer wall line starting at radius 0 at the bottom and ending at the rim, and add
   "thickness" (wall, e.g. 0.004). Prefer ONE lathe part over stacking cylinders/cones/spheres.
+  A profile may narrow and widen again: a stemmed glass / goblet / candlestick goes up from a wide thin
+  foot, through a narrow stem, to a wide bowl and its rim (radius small in the middle, large at both ends).
 - "curve": a bent round pipe (handles, hooks, arms, bent stems, pipes, rails). Give "points" (3-5 world
   [x, y, z] points along it) and "radius". A handle's first and last points must touch/enter the body.
 
@@ -61,11 +63,32 @@ or "floor" (a mug handle or a back rest is supported_by the part it is attached 
 2 to 25 parts; for repeated parts (legs, books) list each one separately."""
 
 
+_ARITH = re.compile(r"(?<![\w.])(-?\d+(?:\.\d+)?)\s*([-+*/])\s*(\d+(?:\.\d+)?)(?![\w.])")
+
+
+def _repair_json(text: str) -> str:
+    """Common LLM JSON slips: // comments, trailing commas, .5 numbers, simple arithmetic like 0.12 + 0.01."""
+    text = re.sub(r"//[^\n]*", "", text)
+    text = re.sub(r",\s*([}\]])", r"\1", text)
+    text = re.sub(r"(?<=[\[,:\s])(-?)\.(\d)", r"\g<1>0.\2", text)
+    for _ in range(20):                       # evaluate a + b, a * b ... left to right
+        m = _ARITH.search(text)
+        if not m:
+            break
+        a, op, b = float(m.group(1)), m.group(2), float(m.group(3))
+        v = {"+": a + b, "-": a - b, "*": a * b, "/": a / b if b else a}[op]
+        text = text[:m.start()] + f"{round(v, 5)}" + text[m.end():]
+    return text
+
+
 def _extract_json(text: str) -> dict:
     m = re.search(r"\{.*\}", text, re.DOTALL)
     if not m:
         raise ValueError("Planner returned no JSON")
-    return json.loads(m.group(0))
+    try:
+        return json.loads(m.group(0))
+    except json.JSONDecodeError:
+        return json.loads(_repair_json(m.group(0)))
 
 
 def normalize_plan(plan: dict) -> dict:
@@ -437,14 +460,20 @@ def revise_plan(prompt: str, plan: dict, reviewer_issues: list[str], model: str 
                                             "problems go away, keep what was fine, and return the full JSON "
                                             "again:\n- "
                                             + "\n- ".join(reviewer_issues)}]
-    reply = chat(messages, model=model, max_tokens=4000)
-    try:
-        new_plan = _extract_json(reply)
-        snap_supports(new_plan)
-        problems = check_plan(new_plan, prompt)
-    except (ValueError, json.JSONDecodeError, KeyError, TypeError) as e:
-        return {"plan": plan, "problems": [f"Invalid revised plan: {e}"], "llm_calls": 1}
-    return {"plan": new_plan, "problems": problems, "llm_calls": 1}
+    calls, err = 0, None
+    for _ in range(2):     # a second call only when the first answer was not valid JSON
+        reply = chat(messages, model=model, max_tokens=4000)
+        calls += 1
+        try:
+            new_plan = _extract_json(reply)
+            snap_supports(new_plan)
+            return {"plan": new_plan, "problems": check_plan(new_plan, prompt), "llm_calls": calls}
+        except (ValueError, json.JSONDecodeError, KeyError, TypeError) as e:
+            err = e
+            messages += [{"role": "assistant", "content": reply},
+                         {"role": "user", "content": f"That was not valid JSON ({e}). Return the full plan again as "
+                                                     "plain JSON: numbers only (no arithmetic), no comments."}]
+    return {"plan": plan, "problems": [f"Invalid revised plan: {err}"], "llm_calls": calls}
 
 
 EDIT_OPS_PROMPT = """The user looked at a model built exactly from this plan and asks for a CHANGE:
