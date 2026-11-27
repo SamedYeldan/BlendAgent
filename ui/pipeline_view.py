@@ -143,14 +143,17 @@ class PipeState:
         elif node == "adapt":
             mode = info.get("mode")
             self.attempt = info.get("attempt") or self.attempt + 1
-            icon = {"adapt": "🧬", "compose": "🧩", "revise": "🔁", "edit": "✏️", "detail": "✨"}.get(mode, "🧬")
+            icon = {"adapt": "🧬", "compose": "🧩", "design": "👁️", "refine": "🔁", "revise": "🔁", "edit": "✏️",
+                    "detail": "✨"}.get(mode, "🧬")
             title = {"adapt": f"Adaptör test edilmiş “{info.get('reference')}” kodunu uyarladı",
                      "compose": f"Adaptör {len(info.get('parts') or [])} test edilmiş parçayı birleştirdi",
+                     "design": "Tasarımcı (Gemma) fotoğraflara bakıp parça formunu doldurdu",
+                     "refine": "Tasarımcı render’ı fotoğrafla karşılaştırıp formu düzeltti",
                      "revise": "Adaptör kodu geri bildirime göre düzeltti",
                      "edit": f"Adaptör düzenledi: “{info.get('request') or ''}”",
                      "detail": "Detay turu: onaylanan modele ikincil detay ve malzeme eklendi"}.get(mode, "Adaptör")
             det = f"gpt-oss-120b · deneme #{self.attempt}"
-            n["detail"] = {"adapt": "uyarlandı", "compose": "birleştirildi", "revise": "düzeltildi", "edit": "düzenlendi",
+            n["detail"] = {"adapt": "uyarlandı", "compose": "birleştirildi", "design": "form doldu", "refine": "form düzeldi", "revise": "düzeltildi", "edit": "düzenlendi",
                            "detail": "detaylandı"}.get(mode, "")
             kind = "warn" if mode == "revise" else "good"
         elif node in ("plan", "replan"):
