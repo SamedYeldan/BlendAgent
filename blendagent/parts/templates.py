@@ -27,8 +27,9 @@ def make_chair_frame(name, seat_width=0.44, seat_depth=0.44, seat_height=0.46, b
                      stretchers="box", seat="slab", apron=True, back_rail_height=0.2):
     """Complete chair: four legs, the BACK legs continue up (raked back by `rake` degrees) as the backrest posts,
     aprons under the seat, stretchers, a seat and a backrest between the posts.
-    Dining / kitchen / cafe / school / desk chairs (without arms). Sizes: seat 0.40-0.48 square, seat_height
-    0.43-0.47, back_height (total) 0.80-1.00; bar chair: seat_height 0.75, stretchers "box".
+    Dining / kitchen / cafe / school / desk chairs (without arms). Sizes: seat_width / seat_depth = the SEAT
+    only, 0.40-0.48 (not the overall width); seat_height 0.43-0.47; back_height = TOTAL height of the chair from
+    the floor to the top of the back, 0.80-1.00 (not the height above the seat); bar chair: seat_height 0.75.
     leg: "square" (straight), "tapered", "turned", "round". back: "slats" (flat vertical boards), "spindles"
     (round dowels), "ladder" (horizontal rails), "panel" (one curved board), "cushion" (upholstered pad).
     stretchers: "box" (all four sides), "H" (two sides + a middle cross rail), "front" (front and sides), "none".
@@ -40,7 +41,10 @@ def make_chair_frame(name, seat_width=0.44, seat_depth=0.44, seat_height=0.46, b
         mat_wood(parts, "pine")
     """
     x0, y0, z0 = location
+    if back_height < seat_height + 0.15:        # given as the height ABOVE the seat: make it the total height
+        back_height = seat_height + max(back_height, 0.3)
     W, D, H, BH, s = seat_width, seat_depth, seat_height, back_height, leg_size
+    back_rail_height = min(back_rail_height, (back_height - seat_height) * 0.3)   # slats keep most of the back
     st = 0.025                                            # seat thickness
     leg_top = H - st
     xs = (-W / 2 + s / 2, W / 2 - s / 2)

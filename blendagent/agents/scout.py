@@ -313,6 +313,9 @@ Write it like this:
 3. Materials with mat_wood / mat_fabric / mat_metal / mat_glass / mat_ceramic / mat_plastic / mat_stone / mat_plant.
 4. Last line: asset("<EnglishName>", [every part]) - one Empty root at (0, 0, 0); the object stands on z = 0,
    front faces -Y, real-world size, nothing floating.
+When a structure template fits (make_chair_frame, make_table_frame, make_cabinet), build the object with it and
+choose its options to match the defining features; read what each size parameter means (seat only vs overall,
+total height vs height above the seat).
 Parts you can use (signature, what it does, a tested example call):
 {parts}
 Return the COMPLETE script in ONE ```python block (import bpy and math at the top)."""
@@ -350,7 +353,10 @@ def revise(prompt: str, subject: dict, code: str, problems: list[str], facts: st
         ask = "The model this script builds was checked and has these problems:\n- " + "\n- ".join(problems)
         ask += "\nFix them; keep what was fine."
     if parts:      # composed script: remind the model which predefined parts it may use
-        ask += ("\nThe script calls predefined, tested part functions (do not redefine them; you may use more):\n"
+        ask += ("\nThe script calls predefined, tested part functions. KEEP calling them and fix the problems by "
+                "changing their arguments and options (sizes, style options such as leg / back / stretchers) or by "
+                "adding parts; do NOT replace them with hand-made boxes and do not redefine them. Read each "
+                "parameter's meaning in the docs below (e.g. total height vs height above the seat):\n"
                 + parts_lib.catalog_text(list(dict.fromkeys(list(parts) + ["asset"]))))
     user = (_subject_lines(prompt, subject, facts) + f"\n\nCURRENT SCRIPT:\n```python\n{code}\n```\n\n{ask}\n"
             "Follow the asset conventions (Empty root, stands on z = 0, front -Y). Keep (or add) a realistic "

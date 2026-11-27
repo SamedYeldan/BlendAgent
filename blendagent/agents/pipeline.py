@@ -407,6 +407,9 @@ def after_validate(state: State) -> str:
             return END
         errors = {i["check"] for i in state["validation"]["issues"] if i["severity"] == "error"}
         if state.get("adapted") and state["result"]["success"] and errors == {"silhouette"}:
+            codes = [h for h in state.get("history") or [] if h.get("step") == "code"]
+            if len(codes) >= 3 and all(h.get("issues") == ["silhouette"] for h in codes[-3:]) and                     state.get("use_critic") and state.get("critic_rounds", 0) < state.get("max_critic_rounds", 2):
+                return "critic"  # the outline check keeps failing: let the critic judge it with the photos
             return "adapt"       # a wrong outline is a design problem: the 120B Adaptör reshapes it
         # Planned (compiled) and adapted scripts are repaired by the ReAct Coder; the plain "coder" method
         # keeps the old loop.

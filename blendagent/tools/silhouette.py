@@ -53,6 +53,11 @@ def check(front_png: str | None, target: list | None) -> list[dict]:
         return []
     if len(pts) < 3:
         return []
+    pts.sort()
+    # measure() reads the very bottom / top rows a little inside (0.03 .. 0.97): compare the target at the SAME
+    # heights (interpolated), otherwise a correct outline that widens quickly above the base is rejected
+    pts = [(min(max(h, 0.03), 0.97), float(np.interp(min(max(h, 0.03), 0.97), [p[0] for p in pts], [p[1] for p in pts])))
+           for h, _ in pts]
     got = measure(front_png, [h for h, _ in pts])
     if got is None:
         return []
