@@ -215,6 +215,15 @@ def main():
         helpers = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bpy_helpers.py")
         with open(helpers, "r", encoding="utf-8") as hf:
             exec(compile(hf.read(), "bpy_helpers.py", "exec"), env)
+        # Then the parts library (blendagent/parts/*.py, _core first): make_turned_leg(), mat_wood(), ...
+        parts_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "parts")
+        for fn in sorted(os.listdir(parts_dir)):
+            if fn.endswith(".py") and not fn.startswith("__") and fn != "test_parts.py":
+                try:      # a broken part file must not break every script
+                    with open(os.path.join(parts_dir, fn), "r", encoding="utf-8") as pf:
+                        exec(compile(pf.read(), fn, "exec"), env)
+                except Exception:
+                    result.setdefault("parts_errors", []).append(traceback.format_exc(limit=3))
         env["__name__"] = "__main__"
         exec(compile(code, "generated_script.py", "exec"), env)
         result["success"] = True

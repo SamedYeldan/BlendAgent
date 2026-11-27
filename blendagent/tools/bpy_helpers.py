@@ -42,11 +42,11 @@ def box(name, size, center, bevel=0.0, rotation=(0.0, 0.0, 0.0)):
 
 def smooth_profile(profile, per_segment=8):
     """Catmull-Rom curve through the profile points: a few control points become a smooth outline (no facets).
-    Points on the axis (radius 0) and the flat base row stay exact; nothing dips below the lowest point."""
+    Points on the axis (radius 0) and the flat base row stay exact; nothing leaves the lowest..highest point range."""
     pts = [(float(r), float(z)) for r, z in profile]
     if len(pts) < 3:
         return pts
-    zmin = min(z for _, z in pts)
+    zmin, zmax = min(z for _, z in pts), max(z for _, z in pts)
     out = []
     ext = [pts[0]] + pts + [pts[-1]]
     for i in range(1, len(ext) - 2):
@@ -63,7 +63,7 @@ def smooth_profile(profile, per_segment=8):
                            + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3)
                 z = 0.5 * (2 * p1[1] + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2
                            + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3)
-            out.append((max(r, 0.0), max(z, zmin)))
+            out.append((max(r, 0.0), min(max(z, zmin), zmax)))
     out.append(pts[-1])
     return out
 

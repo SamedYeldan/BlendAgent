@@ -36,7 +36,10 @@ move the returned object: lathe's location is the bottom of the axis (usually z 
   mattresses, pillows, padded armrests.
 - taper(name, bottom_radius, top_radius, height, location) -> object. Round tapered post standing on location
   (x, y, bottom z): furniture legs, lamp stems, pedestals.
-Other primitives: use box() for boxes and bpy.ops.mesh.primitive_*_add for cylinders, spheres, cones, tori."""
+Other primitives: use box() for boxes and bpy.ops.mesh.primitive_*_add for cylinders, spheres, cones, tori.
+The tested parts library is predefined too (make_* parts, mat_* materials, array_linear / array_circular /
+along_path / scatter / mirror_copy, bevel_edges, carve, inset_panel, join, asset): when a script calls them, keep
+using them and fix their arguments instead of rewriting them."""
 
 
 def extract_code(text: str) -> str:

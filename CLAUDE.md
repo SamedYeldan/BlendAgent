@@ -30,6 +30,7 @@ prompt -> retrieve (RAG) -> Planner -> compile plan / Coder -> execute (Blender)
 | Executor | `blendagent/tools/executor.py`, `blender_side.py` | `blender -b`; returns success, error, scene JSON, `.blend`, renders front/side/top + iso (512px Workbench) |
 | Geometry validator | `blendagent/tools/validator.py` | rule-based bbox checks (floating, floor, overlap, size, seat/top height, plan match) |
 | Scout / research / Adaptör | `blendagent/agents/scout.py` | 120B names the object (English + defining features + size) and picks the closest TESTED `knowledge/` script; DuckDuckGo (`ddgs`, facts only, never code); 120B adapts that script (or revises it after critic/stuck ReAct). No suitable script -> Planner path |
+| Parts library | `blendagent/parts/*.py` | ~60 tested parametric part functions in 9 categories (`make_turned_leg`, `make_vessel`, `make_cushion`, `mat_wood`, `array_circular` ...); exec'd into every Blender script after `bpy_helpers.py`; docstring = summary + `TAGS:` + `EXAMPLE:`; `blendagent.parts.catalog()` reads them without bpy |
 | Planner | `blendagent/agents/planner.py` | Groq `openai/gpt-oss-20b`; JSON part plan + self-checks; `revise_plan` after critic rejection |
 | Coder | `blendagent/agents/pipeline.py` (`write_code`) | Groq 20B; gets plan, RAG example, feedback |
 | Visual critic | `blendagent/agents/critic.py` | Gemini `gemini-3.5-flash`, falls back to `gemini-3.5-flash-lite` (flash often 503) |
@@ -52,8 +53,18 @@ signatures for this), final benchmark with `openai/gpt-oss-120b`.
 - 3D viewer: `blendagent/tools/mesh_export.py` exports the `.blend` meshes to `mesh.json` (Blender only).
 - RAG gallery thumbnails: `python -m ui.build_library` renders every `knowledge/` example into
   `outputs/_library/` (Blender only, ~3 min).
+- Parts gallery: `python -m blendagent.parts.test_parts --beauty --sheet` (Blender only, a few minutes).
 
 ## Decisions
+
+- 2026-11-27 (Samed): **compose from tested PARTS** is the main path. The Scout picks part functions from
+  `blendagent/parts` (`use_parts=True`, default), the Adaptör `compose()`s them (sizes, positions, repeats,
+  materials); revise/detail passes get the part signatures. Whole-object adaptation (`reference`) is the fallback
+  when `use_parts=False`; the Planner path when the scout picks nothing. Parts are generic techniques: never add a
+  part named after a held-out object (vase, stool, tea glass, cactus, mailbox) or an example that builds one.
+  Test every part: `.venv\Scripts\python.exe -m blendagent.parts.test_parts [names] [--beauty] [--sheet]`
+  (Blender only) -> `outputs/_parts/<name>/`, `summary.json`, `gallery.png`. A part passes when its EXAMPLE runs and
+  the validator finds no error. Plan: ~300 parts in batches; batch 1 = 60 parts.
 
 - 2026-11-26 (after Samed found chair/sofa/wine-glass results unusable): **adapt from the closest tested example**
   is the main path; the plan->compile path is the fallback when the scout finds no reasonable starting script.
@@ -106,4 +117,9 @@ signatures for this), final benchmark with `openai/gpt-oss-120b`.
   (use a POLY spline); to rotate around a hinge, `transform_apply(location=True)` with the mesh built at
   the hinge first.
 - The scene starts with no collections; use `bpy.context.scene.collection` to link new objects.
+- Parts gotchas: a metaball of radius 1 (stiffness 2) shows a surface of radius 0.574 (`make_blob_body` corrects it);
+  2D curve bevel grows the shape (`_extrude_outline` offsets the outline inwards, holes outwards); the validator's
+  contact check is vertex-to-surface (6 mm), so parts that only INTERSECT without nearby vertices count as
+  floating: make supports meet at faces (e.g. the roof's wall plates, rails on post fronts).
+- `_bake()` (parts/_core.py) works in world space: it moves the object's own transform into the mesh first.
 - PowerShell 5.1 `Out-File -Encoding utf8` writes a BOM, which breaks `.env` parsing.

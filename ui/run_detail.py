@@ -43,7 +43,9 @@ def status_chips(r: dict) -> str:
     ok_run, ok_geo = bool(r.get("success")), bool(r.get("success")) and bool(v.get("ok"))
     rev = r.get("review") or {}
     c = [chip(method_label(r.get("method")), "violet", dot=True)]
-    if r.get("adapted"):
+    if r.get("adapted") and r.get("parts"):
+        c.append(chip(f"🧩 {len(r['parts'])} parçadan birleştirildi", "cyan"))
+    elif r.get("adapted"):
         c.append(chip(f"🧬 {r.get('reference')} örneğinden", "cyan"))
     c.append(chip("✓ çalıştı" if ok_run else "✕ çöktü", "good" if ok_run else "bad"))
     c.append(chip("✓ geometri geçerli" if ok_geo else "✕ geometri hatalı", "good" if ok_geo else "bad"))
@@ -92,9 +94,21 @@ def _adaptation(result: dict) -> None:
     c1, c2 = st.columns([1, 1.4], gap="large")
     with c1:
         thumb = LIB_OUT / str(ref) / "render_iso.png"
-        st.markdown(f'<div class="ba-card"><h4>🧬 Başlangıç noktası: <code>{html.escape(str(ref))}</code></h4>'
-                    f'<div class="ba-muted">{html.escape(scout.get("reason") or "")}</div></div>', unsafe_allow_html=True)
-        if thumb.exists():
+        if result.get("parts"):
+            from ui.data import ROOT
+            names = "".join(chip(p, "cyan") for p in result["parts"])
+            st.markdown(f'<div class="ba-card"><h4>🧩 Kullanılan test edilmiş parçalar</h4><div>{names}</div>'
+                        f'<div class="ba-muted">{html.escape(scout.get("reason") or "")}</div></div>',
+                        unsafe_allow_html=True)
+            shots = [ROOT / "outputs" / "_parts" / p / "render_iso.png" for p in result["parts"]]
+            shots = [str(x) for x in shots if x.exists()][:6]
+            if shots:
+                st.image(shots, width=110)
+        else:
+            st.markdown(f'<div class="ba-card"><h4>🧬 Başlangıç noktası: <code>{html.escape(str(ref))}</code></h4>'
+                        f'<div class="ba-muted">{html.escape(scout.get("reason") or "")}</div></div>',
+                        unsafe_allow_html=True)
+        if thumb.exists() and not result.get("parts"):
             a, b = st.columns(2)
             a.image(str(thumb), caption="kütüphanedeki test edilmiş örnek", use_container_width=True)
             iso = (result.get("renders") or {}).get("iso")

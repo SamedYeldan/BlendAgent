@@ -1,13 +1,14 @@
 """Scout + research + adapter: build a new object by adapting the closest TESTED library script.
 
     scout()    one LLM call: what the request means (English name, defining features, real size) and which
-               library script is the best starting point (the same object or a close relative built with the
-               same technique), or none.
+               tested PARTS (blendagent/parts: make_turned_leg, make_vessel, mat_wood ...) it is built from
+               (compose mode, default), or which library script is the best starting point (adapt mode).
     research() a free web search (DuckDuckGo, no key) for real-world sizes and shape descriptions of the object.
                Only FACTS go to the agents; no code is downloaded or run.
+    compose()  one LLM call: write the object by CALLING the chosen part functions (sizes, positions, repeats).
     adapt()    one LLM call: rewrite the chosen tested script into the requested object (keeps its working
-               helpers and smooth techniques, changes sizes / shapes / parts). revise() repairs it after a
-               reviewer or a failed check.
+               helpers and smooth techniques, changes sizes / shapes / parts). revise() repairs either one after
+               a reviewer or a failed check.
 
 Plain Python with clean signatures (MCP-ready like the other tools).
 """
@@ -21,6 +22,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from functools import lru_cache
 from pathlib import Path
 
+from blendagent import parts as parts_lib
 from blendagent.codegen import SYSTEM_PROMPT, extract_code
 from blendagent.llm import FINAL_MODEL, chat
 
@@ -53,24 +55,37 @@ The request may be in any language (e.g. Turkish: "kadeh" = wine glass, "çay ba
    object carefully (e.g. a Turkish tea glass: [[0, 0.62], [0.15, 0.7], [0.33, 0.58], [0.6, 0.78],
    [0.85, 0.93], [1, 1]] - a small bulb at the bottom, the thin waist in the lower third, widest at the rim).
    For boxy objects (furniture, vehicles, buildings) use null.
-2. Our library holds TESTED Blender scripts that build these assets:
+{step2}
+
+Return ONLY JSON:
+{{"english_name": "...", "features": ["..."], "size": [x, y, z], "materials": ["..."],
+"silhouette": [[h, w], ...] or null, {answer_key}, "reason": "one short sentence"}}"""
+
+SCRIPT_STEP = """2. Our library holds TESTED Blender scripts that build these assets:
 {catalog}
    Pick the ONE script whose code is the best starting point to adapt into the requested object: the same
    object, or a close relative built with the same technique (e.g. a tea glass from a glass set, a stool from
    a chair, a vase from a bottle, an armchair from a sofa, a cactus from a succulent). If no script is a
-   reasonable start (e.g. an animal or a machine unlike anything listed), use null.
+   reasonable start (e.g. an animal or a machine unlike anything listed), use null."""
 
-Return ONLY JSON:
-{{"english_name": "...", "features": ["..."], "size": [x, y, z], "materials": ["..."],
-"silhouette": [[h, w], ...] or null, "reference": "script id or null", "reason": "one short sentence"}}"""
+PARTS_STEP = """2. We build objects by COMPOSING tested, parametric part functions (each one already looks good):
+{catalog}
+   Pick the parts this object is made of (usually 3-9): its main shapes, the details that make it look real and
+   finished, a layout helper when parts repeat or are symmetric, and a material function for every material.
+   Example: a dining chair = make_turned_leg, make_rail, make_slab, make_spindle_back, mirror_copy, mat_wood."""
+
+SCRIPT_KEY = '"reference": "script id or null"'
+PARTS_KEY = '"parts": ["function name", ...]'
 
 
-def scout(prompt: str, model: str = FINAL_MODEL, facts: str = "") -> dict:
-    """Return {english_name, features, size, materials, silhouette, reference (id or None), reason};
-    {} if the reply is unusable. facts: web search snippets about the request (real sizes / shape)."""
+def scout(prompt: str, model: str = FINAL_MODEL, facts: str = "", use_parts: bool = True) -> dict:
+    """Return {english_name, features, size, materials, silhouette, parts (compose mode) / reference (adapt
+    mode, id or None), reason}; {} if the reply is unusable. facts: web search snippets (real sizes / shape)."""
     facts_text = f"Facts from a web search about it (may be noisy):\n{facts}\n" if facts else ""
-    reply = chat([{"role": "user", "content": SCOUT_PROMPT.format(prompt=prompt, catalog=catalog(),
-                                                                   facts=facts_text)}],
+    step2 = (PARTS_STEP.format(catalog=parts_lib.index_text()) if use_parts
+             else SCRIPT_STEP.format(catalog=catalog()))
+    reply = chat([{"role": "user", "content": SCOUT_PROMPT.format(prompt=prompt, step2=step2, facts=facts_text,
+                                                                   answer_key=PARTS_KEY if use_parts else SCRIPT_KEY)}],
                  model=model, max_tokens=3000)
     m = re.search(r"\{.*\}", reply, re.DOTALL)
     try:
@@ -86,10 +101,13 @@ def scout(prompt: str, model: str = FINAL_MODEL, facts: str = "") -> dict:
         sil = [[float(h), float(w)] for h, w in sil][:8] if isinstance(sil, list) and len(sil) >= 3 else None
     except (TypeError, ValueError):
         sil = None
-    return {"english_name": str(data.get("english_name") or "").strip(),
+    known = parts_lib.catalog()
+    picked = [str(p).strip().rstrip("()") for p in data.get("parts") or []] if use_parts else []
+    picked = list(dict.fromkeys(p for p in picked if p in known))[:12]
+    return {"english_name": str(data.get("english_name") or "").strip(), "parts": picked,
             "features": [str(f) for f in data.get("features") or []][:6],
             "size": size, "materials": [str(m) for m in data.get("materials") or []][:6], "silhouette": sil,
-            "reference": ref, "reason": str(data.get("reason") or "")[:200]}
+            "reference": None if use_parts else ref, "reason": str(data.get("reason") or "")[:200]}
 
 
 def _search(query: str, n: int) -> list[dict]:
@@ -226,6 +244,35 @@ def adapt(prompt: str, subject: dict, reference: str, facts: str = "", model: st
             "llm_calls": 1}
 
 
+COMPOSE_RULES = """Build it by COMPOSING the predefined part functions below. They are already defined in the script
+(do NOT define, import or redefine them, and never use their names as variable names). Each part is tested and
+looks good on its own: your job is to choose their parameters from the real sizes, to place the parts so they
+really touch (legs under the seat, rails between legs, lid on the pot), to repeat them (mirror_copy,
+array_linear, array_circular) and to give every part a material (mat_*). You may add small extra pieces with
+box(name, size, center, bevel), lathe(name, profile, location, thickness), tube(name, points, radius),
+soft_box(name, size, center, roundness) or taper(name, bottom_radius, top_radius, height, location).
+Write it like this:
+1. Size variables first (from the real size), then compute every position from them.
+2. Build the parts bottom-up; keep the returned objects in lists.
+3. Materials with mat_wood / mat_fabric / mat_metal / mat_glass / mat_ceramic / mat_plastic / mat_stone / mat_plant.
+4. Last line: asset("<EnglishName>", [every part]) - one Empty root at (0, 0, 0); the object stands on z = 0,
+   front faces -Y, real-world size, nothing floating.
+Parts you can use (signature, what it does, a tested example call):
+{parts}
+Return the COMPLETE script in ONE ```python block (import bpy and math at the top)."""
+
+
+def compose(prompt: str, subject: dict, parts: list[str], facts: str = "", model: str = FINAL_MODEL) -> dict:
+    """Write the object as a script that calls the chosen tested parts. Returns {code, messages, llm_calls}."""
+    names = list(dict.fromkeys(list(parts) + ["asset"]))
+    user = (_subject_lines(prompt, subject, facts) + "\n\n"
+            + COMPOSE_RULES.format(parts=parts_lib.catalog_text(names, with_examples=True)))
+    messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
+    reply = chat(messages, model=model, max_tokens=6000)
+    return {"code": extract_code(reply), "messages": messages + [{"role": "assistant", "content": reply}],
+            "llm_calls": 1}
+
+
 DETAIL_ASK = """The model this script builds was approved. Now make it look like a finished, sellable game asset:
 add the secondary details a real one has (e.g. furniture: stretchers between legs, a slightly curved seat or
 backrest, chamfers and trims; glasses / vases: a rounded rim lip, a thicker base; machines: screws, seams,
@@ -234,7 +281,8 @@ Keep the overall shape, size, part names and everything that was right. Do not a
 
 
 def revise(prompt: str, subject: dict, code: str, problems: list[str], facts: str = "",
-           model: str = FINAL_MODEL, edit_request: str | None = None, detail: bool = False) -> dict:
+           model: str = FINAL_MODEL, edit_request: str | None = None, detail: bool = False,
+           parts: list[str] | None = None) -> dict:
     """Fix (or, with edit_request, change) an adapted script. Returns {code, llm_calls}."""
     if detail:
         ask = DETAIL_ASK
@@ -245,6 +293,9 @@ def revise(prompt: str, subject: dict, code: str, problems: list[str], facts: st
     else:
         ask = "The model this script builds was checked and has these problems:\n- " + "\n- ".join(problems)
         ask += "\nFix them; keep what was fine."
+    if parts:      # composed script: remind the model which predefined parts it may use
+        ask += ("\nThe script calls predefined, tested part functions (do not redefine them; you may use more):\n"
+                + parts_lib.catalog_text(list(dict.fromkeys(list(parts) + ["asset"]))))
     user = (_subject_lines(prompt, subject, facts) + f"\n\nCURRENT SCRIPT:\n```python\n{code}\n```\n\n{ask}\n"
             "Follow the asset conventions (Empty root, stands on z = 0, front -Y). Keep (or add) a realistic "
             "paint() material on every part (wood kind='wood', fabric kind='fabric', metal kind='metal', glass=True). "

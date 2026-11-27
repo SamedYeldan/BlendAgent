@@ -124,12 +124,16 @@ class PipeState:
             icon, title, n["detail"] = "📚", "RAG benzer örnek buldu", (hits[0][0][:16] if hits else "boş")
             kind = "good" if hits else "warn"
         elif node == "scout":
-            name, ref = info.get("english_name") or "?", info.get("reference")
+            name, ref, parts = info.get("english_name") or "?", info.get("reference"), info.get("parts") or []
             icon, title = "🔭", f"Scout: “{name}”"
-            det = (f"başlangıç: {ref} · " if ref else "kütüphanede yakın örnek yok → sıfırdan plan · ") + \
-                  ", ".join(info.get("features") or [])[:110]
-            n["detail"] = (ref or "örnek yok")[:18]
-            kind = "good" if ref else "warn"
+            if parts:
+                det = f"{len(parts)} parça: " + ", ".join(p.replace("make_", "") for p in parts)[:140]
+                n["detail"] = f"{len(parts)} parça"
+            else:
+                det = (f"başlangıç: {ref} · " if ref else "kütüphanede yakın örnek yok → sıfırdan plan · ") + \
+                      ", ".join(info.get("features") or [])[:110]
+                n["detail"] = (ref or "örnek yok")[:18]
+            kind = "good" if ref or parts else "warn"
         elif node == "research":
             chars, src = info.get("chars", 0), info.get("sources") or []
             icon, title = "🌐", "Web’den gerçek ölçüler arandı"
@@ -139,13 +143,14 @@ class PipeState:
         elif node == "adapt":
             mode = info.get("mode")
             self.attempt = info.get("attempt") or self.attempt + 1
-            icon = {"adapt": "🧬", "revise": "🔁", "edit": "✏️", "detail": "✨"}.get(mode, "🧬")
+            icon = {"adapt": "🧬", "compose": "🧩", "revise": "🔁", "edit": "✏️", "detail": "✨"}.get(mode, "🧬")
             title = {"adapt": f"Adaptör test edilmiş “{info.get('reference')}” kodunu uyarladı",
+                     "compose": f"Adaptör {len(info.get('parts') or [])} test edilmiş parçayı birleştirdi",
                      "revise": "Adaptör kodu geri bildirime göre düzeltti",
                      "edit": f"Adaptör düzenledi: “{info.get('request') or ''}”",
                      "detail": "Detay turu: onaylanan modele ikincil detay ve malzeme eklendi"}.get(mode, "Adaptör")
             det = f"gpt-oss-120b · deneme #{self.attempt}"
-            n["detail"] = {"adapt": "uyarlandı", "revise": "düzeltildi", "edit": "düzenlendi",
+            n["detail"] = {"adapt": "uyarlandı", "compose": "birleştirildi", "revise": "düzeltildi", "edit": "düzenlendi",
                            "detail": "detaylandı"}.get(mode, "")
             kind = "warn" if mode == "revise" else "good"
         elif node in ("plan", "replan"):

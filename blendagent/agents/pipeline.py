@@ -29,7 +29,7 @@ from langgraph.graph import END, StateGraph
 from blendagent.agents.critic import critique
 from blendagent.agents.plan_compiler import compile_plan
 from blendagent.agents.react_coder import describe_failure, react_fix
-from blendagent.agents.scout import adapt, reference_photos, research, revise, scout
+from blendagent.agents.scout import adapt, compose, reference_photos, research, revise, scout
 from blendagent.agents.planner import (edit_plan, identify, make_plan, plan_diff, plan_to_text, revise_plan,
                                        subject_of)
 from blendagent.codegen import HELPERS_PROMPT, SYSTEM_PROMPT, extract_code
@@ -71,6 +71,8 @@ class State(TypedDict, total=False):
     use_scout: bool            # scout + web research + adapt-from-example path
     use_web: bool
     reference: str | None      # library script the scout chose to adapt (None -> plan from scratch)
+    use_parts: bool            # compose mode: the scout picks tested parts, the Adaptor composes them
+    parts: list[str]           # part functions the scout picked (blendagent/parts)
     web_facts: str
     ref_images: list[str]      # web photos of the real object, shown to the critic
     adapted: bool              # the current code comes from adapting a library script (no part plan)
@@ -151,8 +153,9 @@ def retrieve_node(state: State) -> State:
 
 def scout_node(state: State) -> State:
     """Name the object and pick the closest tested library script to adapt (1 LLM call)."""
-    s = scout(state["prompt"], model=state.get("planner_model") or FINAL_MODEL, facts=state.get("web_facts", ""))
-    out = {"llm_calls": state.get("llm_calls", 0) + 1, "reference": s.get("reference")}
+    s = scout(state["prompt"], model=state.get("planner_model") or FINAL_MODEL, facts=state.get("web_facts", ""),
+              use_parts=state.get("use_parts", True))
+    out = {"llm_calls": state.get("llm_calls", 0) + 1, "reference": s.get("reference"), "parts": s.get("parts") or []}
     if s.get("english_name"):
         out["subject"] = {k: s.get(k) for k in ("english_name", "features", "size", "materials", "silhouette")}
         if state.get("use_web", True):
@@ -160,7 +163,7 @@ def scout_node(state: State) -> State:
         out["examples"] = retrieve(s["english_name"], k=2) or state.get("examples") or []
     out["history"] = _log(state, step="scout", english_name=s.get("english_name"), features=s.get("features"),
                           size=s.get("size"), materials=s.get("materials"), silhouette=s.get("silhouette"),
-                          reference=s.get("reference"), reason=s.get("reason"))
+                          reference=s.get("reference"), parts=s.get("parts"), reason=s.get("reason"))
     return out
 
 
@@ -190,15 +193,21 @@ def adapt_node(state: State) -> State:
     rejection / stuck repair, or apply a user's edit to it (code edit mode)."""
     model = state.get("planner_model") or FINAL_MODEL
     subject = state.get("subject") or {}
+    parts = state.get("parts") or None
     if state.get("detail_now"):
-        out = revise(state["prompt"], subject, state["code"], [], state.get("web_facts", ""), model=model, detail=True)
+        out = revise(state["prompt"], subject, state["code"], [], state.get("web_facts", ""), model=model, detail=True,
+                     parts=parts)
         mode = "detail"
     elif state.get("code_edit") and not state.get("adapted"):
         out = revise(state["prompt"], subject, state["code"], [], model=model, edit_request=state.get("edit_request"))
         mode = "edit"
     elif state.get("adapted") and state.get("code"):
-        out = revise(state["prompt"], subject, state["code"], _problems(state), state.get("web_facts", ""), model=model)
+        out = revise(state["prompt"], subject, state["code"], _problems(state), state.get("web_facts", ""), model=model,
+                     parts=parts)
         mode = "revise"
+    elif parts:
+        out = compose(state["prompt"], subject, parts, state.get("web_facts", ""), model=model)
+        mode = "compose"
     else:
         out = adapt(state["prompt"], subject, state["reference"], state.get("web_facts", ""), model=model)
         mode = "adapt"
@@ -207,6 +216,7 @@ def adapt_node(state: State) -> State:
             "detail_now": False, "detailed": state.get("detailed") or mode == "detail",
             "llm_calls": state.get("llm_calls", 0) + out["llm_calls"],
             "history": _log(state, step="adapt", mode=mode, attempt=attempt, reference=state.get("reference"),
+                            parts=parts,
                             request=state.get("edit_request") if mode == "edit" else None)}
 
 
@@ -444,7 +454,7 @@ def _instrument(name: str, fn, timings: list[dict], on_event: Callable[[dict], N
 
 
 def after_research(state: State) -> str:
-    return "adapt" if state.get("reference") else "plan"
+    return "adapt" if state.get("parts") or state.get("reference") else "plan"
 
 
 def build_graph(use_planner: bool, use_rag: bool = False, edit: bool = False, use_scout: bool = False,
@@ -517,7 +527,7 @@ def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, 
                  initial_renders: dict | None = None,
                  on_event: Callable[[dict], None] | None = None,
                  use_scout: bool | None = None, use_web: bool = True, subject: dict | None = None,
-                 beauty: bool = True) -> dict:
+                 beauty: bool = True, use_parts: bool = True) -> dict:
     """Run the agent pipeline; returns the final attempt's execute result plus metadata.
 
     Edit mode (initial_plan + edit_request): the Planner changes the existing plan, then the usual
@@ -531,7 +541,8 @@ def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, 
     use_scout = (use_rag and use_planner and not edit and not code_edit) if use_scout is None else use_scout
     state: State = {"prompt": prompt, "model": model, "use_planner": use_planner,
                     "use_critic": use_critic, "use_rag": use_rag, "planner_model": planner_model, "max_code_attempts": max_code_attempts,
-                    "max_critic_rounds": max_critic_rounds, "use_scout": use_scout, "use_web": use_web}
+                    "max_critic_rounds": max_critic_rounds, "use_scout": use_scout, "use_web": use_web,
+                    "use_parts": use_parts}
     if subject:
         state["subject"] = subject
     if initial_code:
@@ -566,6 +577,7 @@ def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, 
         "attempts": final["attempt"], "escalations": final.get("escalations", 0), "critic_rounds": final.get("critic_rounds", 0),
         "llm_calls": final.get("llm_calls", 0), "history": final["history"], "timings": timings,
         "subject": final.get("subject"), "reference": final.get("reference"), "adapted": bool(final.get("adapted")),
+        "parts": final.get("parts") or [],
         "web_facts": final.get("web_facts"), "ref_images": final.get("ref_images"),
     })
     with open(f"{result['out_dir']}/result.json", "w", encoding="utf-8") as f:
