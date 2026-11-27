@@ -65,6 +65,13 @@ signatures for this), final benchmark with `openai/gpt-oss-120b`.
   Test every part: `.venv\Scripts\python.exe -m blendagent.parts.test_parts [names] [--beauty] [--sheet]`
   (Blender only) -> `outputs/_parts/<name>/`, `summary.json`, `gallery.png`. A part passes when its EXAMPLE runs and
   the validator finds no error. Plan: ~300 parts in batches; batch 1 = 60 parts.
+- 2026-11-27 (after Samed compared results with real photos): (1) outline objects get their silhouette MEASURED
+  from web product photos (`tools/photo_outline.py`, `scout.photo_outline()`, cached in `outputs/_refs/<name>/outline/`):
+  plain-background photos only, symmetric width per row, saucer photos only confirm the upper outline; needs 2 full
+  photos or 1 full + 2 confirming, else the scout's guess stays. The critic no longer overwrites a measured outline.
+  (2) Structure templates `parts/templates.py` (`make_chair_frame`, `make_table_frame`, `make_cabinet`) make the
+  joinery right by construction (chair back legs = backrest posts). (3) Critic returns a per-feature checklist;
+  a missing defining feature caps the score at 7 (not approved).
 
 - 2026-11-26 (after Samed found chair/sofa/wine-glass results unusable): **adapt from the closest tested example**
   is the main path; the plan->compile path is the fallback when the scout finds no reasonable starting script.

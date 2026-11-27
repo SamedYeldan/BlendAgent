@@ -29,7 +29,7 @@ from langgraph.graph import END, StateGraph
 from blendagent.agents.critic import critique
 from blendagent.agents.plan_compiler import compile_plan
 from blendagent.agents.react_coder import describe_failure, react_fix
-from blendagent.agents.scout import adapt, compose, reference_photos, research, revise, scout
+from blendagent.agents.scout import adapt, compose, photo_outline, reference_photos, research, revise, scout
 from blendagent.agents.planner import (edit_plan, identify, make_plan, plan_diff, plan_to_text, revise_plan,
                                        subject_of)
 from blendagent.codegen import HELPERS_PROMPT, SYSTEM_PROMPT, extract_code
@@ -160,8 +160,21 @@ def scout_node(state: State) -> State:
         out["subject"] = {k: s.get(k) for k in ("english_name", "features", "size", "materials", "silhouette")}
         if state.get("use_web", True):
             out["ref_images"] = reference_photos(s["english_name"])
+            if s.get("silhouette"):        # outline object: measure the real outline from product photos
+                po = photo_outline(s["english_name"])
+                if po:
+                    out["subject"].update(silhouette=po["outline"], aspect=po["aspect"],
+                                          silhouette_source=f"{po['photos']} real product photos",
+                                          guessed_silhouette=s.get("silhouette"))
+                    size = out["subject"].get("size")
+                    if size and size[2] > 0:   # keep the real height, take the width from the photo proportions
+                        w = round(size[2] / po["aspect"], 3)
+                        out["subject"]["size"] = [w, w, size[2]]
         out["examples"] = retrieve(s["english_name"], k=2) or state.get("examples") or []
+    sub = out.get("subject") or {}
     out["history"] = _log(state, step="scout", english_name=s.get("english_name"), features=s.get("features"),
+                          outline_source=sub.get("silhouette_source"), measured_outline=sub.get("silhouette")
+                          if sub.get("silhouette_source") else None,
                           size=s.get("size"), materials=s.get("materials"), silhouette=s.get("silhouette"),
                           reference=s.get("reference"), parts=s.get("parts"), reason=s.get("reason"))
     return out
@@ -346,7 +359,8 @@ def critic_node(state: State) -> State:
     extra = {}
     ref_sil = rev.get("reference_silhouette")
     subject = state.get("subject") or {}
-    if subject.get("silhouette") is not None or ref_sil:
+    if (subject.get("silhouette") is not None or ref_sil) and not subject.get("silhouette_source"):
+        # (an outline MEASURED from photos is better than one an LLM reads from them: keep it)
         try:   # the outline read from real photos replaces the scout's guess as the silhouette target
             pts = [[float(h), float(w)] for h, w in ref_sil] if isinstance(ref_sil, list) and len(ref_sil) >= 3 else None
         except (TypeError, ValueError):
@@ -360,7 +374,7 @@ def critic_node(state: State) -> State:
             "history": _log(state, step="critic", attempt=state["attempt"], approved=rev["approved"],
                             score=rev["score"], issues=rev["issues"], model=rev.get("model"),
                             skipped=rev.get("skipped"), identified_as=rev.get("identified_as"),
-                            matches_request=rev.get("matches_request"))}
+                            matches_request=rev.get("matches_request"), missing_features=rev.get("missing_features"))}
 
 
 def replan_node(state: State) -> State:

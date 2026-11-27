@@ -46,7 +46,9 @@ The request may be in any language (e.g. Turkish: "kadeh" = wine glass, "çay ba
 
 1. Which real object is it? Give its English name, 3-6 defining VISUAL features that make it recognisable
    (shape, proportions, characteristic parts; include what it must NOT have), and its typical real size in
-   metres [width x, depth y, height z]. Use the web facts above when they give real measurements.
+   metres [width x, depth y, height z]. Features must be concrete and checkable in a picture: which parts
+   there are, how they connect, where it is widest / narrowest (e.g. "the back legs continue up as the
+   backrest posts", "narrow waist at about 45% of the height, widest at the rim"), not vague ("elegant"). Use the web facts above when they give real measurements.
    Also give "materials": what each main part is made of in reality (e.g. "body: clear glass",
    "frame: oak wood", "cushions: grey linen fabric").
    For objects whose OUTLINE defines them (glasses, vases, bottles, lamps, pots, cups, trees, lamp posts,
@@ -195,6 +197,55 @@ def reference_photos(english_name: str, n: int = 3, timeout: float = 12.0) -> li
     return out[:n]
 
 
+def photo_outline(english_name: str, max_photos: int = 30, timeout: float = 10.0) -> dict | None:
+    """Real front-view outline measured from isolated product photos (blendagent/tools/photo_outline.py, no LLM).
+    Downloads search thumbnails into outputs/_refs/<name>/outline/ (cached, result in outline.json).
+    Returns {"outline", "aspect", "photos"} or None (too few clean photos that agree). Never raises."""
+    import hashlib
+    import io
+    import urllib.request
+
+    from PIL import Image
+
+    from blendagent.tools.photo_outline import outline_from_photos
+
+    if not english_name:
+        return None
+    folder = REF_DIR / re.sub(r"[^a-z0-9]+", "_", english_name.lower()).strip("_")[:40] / "outline"
+    cache = folder / "outline.json"
+    if cache.exists():
+        data = json.loads(cache.read_text(encoding="utf-8"))
+        return data or None
+    folder.mkdir(parents=True, exist_ok=True)
+    hits = []
+    try:
+        from ddgs import DDGS
+        for q in (f"{english_name} isolated on white background", f"{english_name} product photo white background"):
+            hits += DDGS(timeout=8).images(q, max_results=max_photos // 2) or []
+    except Exception:  # noqa: BLE001 - best effort
+        pass
+    paths, seen = [], set()
+    for h in hits:
+        url = h.get("thumbnail") or ""
+        if not url.startswith("https://") or url in seen:
+            continue
+        seen.add(url)
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                im = Image.open(io.BytesIO(resp.read(600_000))).convert("RGB")
+            if min(im.size) < 120:
+                continue
+            path = folder / f"p_{hashlib.sha1(url.encode()).hexdigest()[:10]}.jpg"
+            im.save(path, "JPEG", quality=90)
+            paths.append(str(path))
+        except Exception:  # noqa: BLE001
+            continue
+    res = outline_from_photos(paths)
+    cache.write_text(json.dumps(res or {}), encoding="utf-8")
+    return res
+
+
 ADAPT_RULES = """Adapt it into the requested object:
 - Keep its working helper functions and techniques (bevel, subdivision, lathe/screw profiles, curves, arrays).
 - Change sizes, proportions, shapes and parts so the result is clearly the requested object and shows EVERY
@@ -225,8 +276,13 @@ def _subject_lines(prompt: str, subject: dict, facts: str) -> str:
     if subject.get("materials"):
         lines.append("Real materials: " + "; ".join(subject["materials"]))
     if subject.get("silhouette"):
+        src = subject.get("silhouette_source") or ""
         lines.append("Front-view outline it must have (relative height, width as a fraction of the widest point), "
-                     f"bottom to top: {subject['silhouette']}")
+                     f"bottom to top: {subject['silhouette']}"
+                     + (f" - MEASURED from {src}: use these numbers unchanged (e.g. as outline= of make_vessel / "
+                        "make_turned_solid)" if src else ""))
+        if subject.get("aspect"):
+            lines.append(f"Real height / widest width ratio (from photos): {subject['aspect']}")
     if facts:
         lines.append("Facts from a web search (may be noisy, use what fits):\n" + facts)
     return "\n".join(lines)

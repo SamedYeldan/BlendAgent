@@ -65,7 +65,10 @@ it follows the plan: the plan itself can be wrong.
 
 Return ONLY JSON:
 {{"identified_as": "what you see", "matches_request": true/false, "approved": true/false, "score": 1-10,
+"feature_check": [{{"feature": "...", "present": true/false}}, ...],
 "issues": ["short concrete problem + how to fix it", ...]}}
+feature_check: go through EVERY defining feature listed above one by one and say whether the model clearly
+shows it (compare with the reference photos when given). A feature that is missing or wrong = present false.
 If matches_request is false: approved false, score at most 3, and the first issue says what is missing.
 Score like a game-asset art director: would this sell in a game asset store as it is? 9-10 = yes, polished;
 8 = good, believable asset someone would use; 6-7 = right object but crude, plain or with visible mistakes
@@ -179,6 +182,12 @@ def _critique_with(render_paths: dict, prompt: str, models: list[str], plan_text
                        "model": model}
                 if out["score"] < (LITE_APPROVE_SCORE if "lite" in model else APPROVE_SCORE):
                     out["approved"] = False
+                missing = [str(f.get("feature")) for f in data.get("feature_check") or []
+                           if isinstance(f, dict) and f.get("present") is False]
+                out["missing_features"] = missing
+                if missing:      # checklist: a missing defining feature caps the score below approval
+                    out["approved"], out["score"] = False, min(out["score"], 7)
+                    out["issues"] = ([f"Missing defining feature: {m}" for m in missing] + out["issues"])[:5]
                 if out["matches_request"] is False:   # enforce the blind check, whatever the score says
                     out["approved"], out["score"] = False, min(out["score"], 3)
                     if not any(str(out["identified_as"] or "?") in i for i in out["issues"]):
