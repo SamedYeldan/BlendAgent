@@ -33,8 +33,7 @@ from blendagent.agents.scout import adapt, compose, photo_outline, reference_pho
 from blendagent.agents.planner import (edit_plan, identify, make_plan, plan_diff, plan_to_text, revise_plan,
                                        subject_of)
 from blendagent.codegen import HELPERS_PROMPT, SYSTEM_PROMPT, extract_code
-from blendagent.agents.designer import design, refine
-from blendagent.llm import DEV_MODEL, FINAL_MODEL, GEMMA_MODEL, GEMMA_USAGE, USAGE, chat
+from blendagent.llm import DEV_MODEL, FINAL_MODEL, USAGE, chat
 from blendagent.rag.store import retrieve
 from blendagent.tools.executor import execute_script, render_beauty
 from blendagent.tools.silhouette import check as silhouette_check
@@ -74,8 +73,6 @@ class State(TypedDict, total=False):
     reference: str | None      # library script the scout chose to adapt (None -> plan from scratch)
     use_parts: bool            # compose mode: the scout picks tested parts, the Adaptor composes them
     parts: list[str]           # part functions the scout picked (blendagent/parts)
-    use_designer: bool         # Gemma 4 (sees photos + renders) fills a FORM of part calls; the system writes the code
-    form: dict                 # the designer's current form
     web_facts: str
     ref_images: list[str]      # web photos of the real object, shown to the critic
     adapted: bool              # the current code comes from adapting a library script (no part plan)
@@ -156,8 +153,8 @@ def retrieve_node(state: State) -> State:
 
 def scout_node(state: State) -> State:
     """Name the object and pick the closest tested library script to adapt (1 LLM call)."""
-    model = GEMMA_MODEL if state.get("use_designer") else state.get("planner_model") or FINAL_MODEL
-    s = scout(state["prompt"], model=model, facts=state.get("web_facts", ""), use_parts=state.get("use_parts", True))
+    s = scout(state["prompt"], model=state.get("planner_model") or FINAL_MODEL, facts=state.get("web_facts", ""),
+              use_parts=state.get("use_parts", True))
     out = {"llm_calls": state.get("llm_calls", 0) + 1, "reference": s.get("reference"), "parts": s.get("parts") or []}
     if s.get("english_name"):
         out["subject"] = {k: s.get(k) for k in ("english_name", "features", "size", "materials", "silhouette")}
@@ -210,8 +207,6 @@ def adapt_node(state: State) -> State:
     model = state.get("planner_model") or FINAL_MODEL
     subject = state.get("subject") or {}
     parts = state.get("parts") or None
-    if state.get("use_designer") and (state.get("form") or not state.get("code")):
-        return _designer_step(state, subject, parts)
     if state.get("detail_now"):
         out = revise(state["prompt"], subject, state["code"], [], state.get("web_facts", ""), model=model, detail=True,
                      parts=parts)
@@ -236,36 +231,6 @@ def adapt_node(state: State) -> State:
             "history": _log(state, step="adapt", mode=mode, attempt=attempt, reference=state.get("reference"),
                             parts=parts,
                             request=state.get("edit_request") if mode == "edit" else None)}
-
-
-DETAIL_PROBLEMS = ["Approved. Now make it a finished, sellable asset: use the style options and extra parts that add the "
-                   "secondary details the real object in the photos has (trims, stretchers, rim, saucer, handles ...). "
-                   "Keep everything that is right."]
-
-
-def _designer_step(state: State, subject: dict, parts: list[str] | None) -> State:
-    """Gemma 4 designer: first form from the photos, or a corrected form after looking at the render."""
-    refs = state.get("ref_images") or []
-    renders = (state.get("result") or {}).get("renders")
-    if not state.get("form"):
-        out = design(state["prompt"], subject, parts or [], refs, state.get("web_facts", ""))
-        mode = "design"
-    elif state.get("detail_now"):
-        out = refine(state["prompt"], subject, state["form"], DETAIL_PROBLEMS, renders, refs, parts)
-        mode = "detail"
-    elif state.get("code_edit") and not state.get("adapted"):
-        out = refine(state["prompt"], subject, state["form"], [], renders or state.get("base_renders"), refs, parts,
-                     request=state.get("edit_request"))
-        mode = "edit"
-    else:
-        out = refine(state["prompt"], subject, state["form"], _problems(state), renders, refs, parts)
-        mode = "refine"
-    attempt = state.get("attempt", 0) + 1
-    return {"code": out["code"], "form": out["form"], "attempt": attempt, "adapted": True, "review": None,
-            "stuck": False, "detail_now": False, "detailed": state.get("detailed") or mode == "detail",
-            "llm_calls": state.get("llm_calls", 0) + 1,
-            "history": _log(state, step="adapt", mode=mode, attempt=attempt, parts=parts, form=out["form"],
-                            notes=out["notes"], request=state.get("edit_request") if mode == "edit" else None)}
 
 
 def plan_node(state: State) -> State:
@@ -446,8 +411,6 @@ def after_validate(state: State) -> str:
             if len(codes) >= 3 and all(h.get("issues") == ["silhouette"] for h in codes[-3:]) and                     state.get("use_critic") and state.get("critic_rounds", 0) < state.get("max_critic_rounds", 2):
                 return "critic"  # the outline check keeps failing: let the critic judge it with the photos
             return "adapt"       # a wrong outline is a design problem: the 120B Adaptör reshapes it
-        if state.get("use_designer") and state.get("form") is not None:
-            return "adapt"       # the designer fixes its form (it sees the error / the render); no code-writing LLM
         # Planned (compiled) and adapted scripts are repaired by the ReAct Coder; the plain "coder" method
         # keeps the old loop.
         return "react" if state.get("plan") or state.get("adapted") else "write_code"
@@ -488,7 +451,7 @@ def after_critic(state: State) -> str:
 def _instrument(name: str, fn, timings: list[dict], on_event: Callable[[dict], None] | None):
     """Wrap a node: measure wall time and Groq usage, and report start/end to an optional listener (UI)."""
     def node(state: State) -> State:
-        before, gbefore, t0 = dict(USAGE), dict(GEMMA_USAGE), time.time()
+        before, t0 = dict(USAGE), time.time()
         if on_event:
             on_event({"node": name, "phase": "start", "time": t0})
         try:
@@ -499,8 +462,7 @@ def _instrument(name: str, fn, timings: list[dict], on_event: Callable[[dict], N
                           "seconds": round(time.time() - t0, 2)})
             raise
         entry = {"node": name, "seconds": round(time.time() - t0, 2),
-                 "groq": {k: USAGE[k] - before[k] for k in USAGE},
-                 "gemma": {"calls": GEMMA_USAGE["calls"] - gbefore["calls"]}}
+                 "groq": {k: USAGE[k] - before[k] for k in USAGE}}
         timings.append(entry)
         if on_event:
             on_event({**entry, "phase": "end", "update": out})
@@ -509,8 +471,6 @@ def _instrument(name: str, fn, timings: list[dict], on_event: Callable[[dict], N
 
 
 def after_research(state: State) -> str:
-    if state.get("use_designer") and state.get("subject"):
-        return "adapt"
     return "adapt" if state.get("parts") or state.get("reference") else "plan"
 
 
@@ -584,8 +544,7 @@ def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, 
                  initial_renders: dict | None = None,
                  on_event: Callable[[dict], None] | None = None,
                  use_scout: bool | None = None, use_web: bool = True, subject: dict | None = None,
-                 beauty: bool = True, use_parts: bool = True, use_designer: bool = True,
-                 initial_form: dict | None = None, ref_images: list[str] | None = None) -> dict:
+                 beauty: bool = True, use_parts: bool = True) -> dict:
     """Run the agent pipeline; returns the final attempt's execute result plus metadata.
 
     Edit mode (initial_plan + edit_request): the Planner changes the existing plan, then the usual
@@ -600,11 +559,7 @@ def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, 
     state: State = {"prompt": prompt, "model": model, "use_planner": use_planner,
                     "use_critic": use_critic, "use_rag": use_rag, "planner_model": planner_model, "max_code_attempts": max_code_attempts,
                     "max_critic_rounds": max_critic_rounds, "use_scout": use_scout, "use_web": use_web,
-                    "use_parts": use_parts, "use_designer": use_designer}
-    if initial_form:                  # edit a designer run: change its form
-        state["form"] = initial_form
-    if ref_images:
-        state["ref_images"] = ref_images
+                    "use_parts": use_parts}
     if subject:
         state["subject"] = subject
     if initial_code:
@@ -639,7 +594,7 @@ def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, 
         "attempts": final["attempt"], "escalations": final.get("escalations", 0), "critic_rounds": final.get("critic_rounds", 0),
         "llm_calls": final.get("llm_calls", 0), "history": final["history"], "timings": timings,
         "subject": final.get("subject"), "reference": final.get("reference"), "adapted": bool(final.get("adapted")),
-        "parts": final.get("parts") or [], "form": final.get("form"), "designer": bool(final.get("form")),
+        "parts": final.get("parts") or [],
         "web_facts": final.get("web_facts"), "ref_images": final.get("ref_images"),
     })
     with open(f"{result['out_dir']}/result.json", "w", encoding="utf-8") as f:
