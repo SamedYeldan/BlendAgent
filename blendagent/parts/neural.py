@@ -68,6 +68,9 @@ def _drop_debris(obj, keep=0.02):
     small floating fragments, which also spoil the size and the texture projection."""
     bm = bmesh.new()
     bm.from_mesh(obj.data)
+    # textured meshes are split along UV seams: weld coincident vertices first (UVs live on the loops, they stay)
+    span = max(max(v.co[i] for v in bm.verts) - min(v.co[i] for v in bm.verts) for i in range(3)) if bm.verts else 1
+    bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=span * 1e-5)
     bm.verts.ensure_lookup_table()
     seen, parts = set(), []
     for v in bm.verts:
@@ -88,8 +91,8 @@ def _drop_debris(obj, keep=0.02):
     drop = [v for comp in parts if len(comp) < keep * total for v in comp]
     if drop and len(drop) < total:
         bmesh.ops.delete(bm, geom=drop, context="VERTS")
-        bm.to_mesh(obj.data)
-        obj.data.update()
+    bm.to_mesh(obj.data)
+    obj.data.update()
     bm.free()
     return obj
 
@@ -158,5 +161,14 @@ def import_generated(name, path, size=(0.0, 0.0, 0.0), location=(0, 0, 0), image
     if image and not any(s.material for s in obj.material_slots if s.material and s.material.node_tree and
                          any(nd.type == "TEX_IMAGE" for nd in s.material.node_tree.nodes)):
         _project_image(obj, image, base_color)
+    for slot in obj.material_slots:      # generated textures must render solid (no alpha see-through)
+        m = slot.material
+        b = m.node_tree.nodes.get("Principled BSDF") if m and m.node_tree else None
+        if b is not None and "Alpha" in b.inputs:
+            for link in list(b.inputs["Alpha"].links):
+                m.node_tree.links.remove(link)
+            b.inputs["Alpha"].default_value = 1.0
+        if m is not None and hasattr(m, "surface_render_method"):
+            m.surface_render_method = "DITHERED"
     obj["generated_from"] = str(path)
     return obj
