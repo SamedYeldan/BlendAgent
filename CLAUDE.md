@@ -30,7 +30,7 @@ prompt -> retrieve (RAG) -> Planner -> compile plan / Coder -> execute (Blender)
 | Executor | `blendagent/tools/executor.py`, `blender_side.py` | `blender -b`; returns success, error, scene JSON, `.blend`, renders front/side/top + iso (512px Workbench) |
 | Geometry validator | `blendagent/tools/validator.py` | rule-based bbox checks (floating, floor, overlap, size, seat/top height, plan match) |
 | Scout / research / Adaptör | `blendagent/agents/scout.py` | 120B names the object (English + defining features + size) and picks the closest TESTED `knowledge/` script; DuckDuckGo (`ddgs`, facts only, never code); 120B adapts that script (or revises it after critic/stuck ReAct). No suitable script -> Planner path |
-| Parts library | `blendagent/parts/*.py` | ~60 tested parametric part functions in 9 categories (`make_turned_leg`, `make_vessel`, `make_cushion`, `mat_wood`, `array_circular` ...); exec'd into every Blender script after `bpy_helpers.py`; docstring = summary + `TAGS:` + `EXAMPLE:`; `blendagent.parts.catalog()` reads them without bpy |
+| Parts library | `blendagent/parts/*.py` | ~70 tested parametric part functions + 7 structure templates in 9 categories (`make_turned_leg`, `make_vessel`, `make_cushion`, `mat_wood`, `array_circular` ...); exec'd into every Blender script after `bpy_helpers.py`; docstring = summary + `TAGS:` + `EXAMPLE:`; `blendagent.parts.catalog()` reads them without bpy |
 | Planner | `blendagent/agents/planner.py` | Groq `openai/gpt-oss-20b`; JSON part plan + self-checks; `revise_plan` after critic rejection |
 | Coder | `blendagent/agents/pipeline.py` (`write_code`) | Groq 20B; gets plan, RAG example, feedback |
 | Visual critic | `blendagent/agents/critic.py` | Gemini `gemini-3.5-flash`, falls back to `gemini-3.5-flash-lite` (flash often 503) |
@@ -56,6 +56,19 @@ signatures for this), final benchmark with `openai/gpt-oss-120b`.
 - Parts gallery: `python -m blendagent.parts.test_parts --beauty --sheet` (Blender only, a few minutes).
 
 ## Decisions
+
+- 2026-12-01 Stage 3 (library growth, no Groq used): new templates `make_sofa` (sofa / armchair / loveseat),
+  `make_bed` (draped blanket, pillows), `make_lamp` (table / floor / desk, glowing bulb via `mat_light`), `make_tree`
+  (broadleaf / conifer / palm / dead); these apply default materials, a form material call can target parts with
+  `"select": "Leg|Pillow"` (`_pick`). Only templates whose TAGS name the object go into the form prompt
+  (`form.matching_templates`, fallback chair/table/cabinet) to keep Groq prompts small. Every successful run also
+  writes `asset.glb` (procedural detail flattened to plain colours; image textures kept). **Self-growing library**:
+  an approved form is saved to `library/recipes/<name>.json` (`blendagent/recipes.py`) and a similar later request
+  starts from it; held-out objects are never saved and `compare.py` runs with `use_recipes=False`.
+  **CC0 PBR textures** (Poly Haven, 1K): `python -m blendagent.tools.textures` downloads them to `assets/textures/`
+  (gitignored); `paint(texture=..., tint=...)` then uses image colour / roughness / normal maps on real-world UVs
+  (`uv_world`), tinted to the requested colour (exported to GLB as baseColorFactor). Without the files materials stay
+  procedural.
 
 - 2026-12-01 (Samed gave full control; free only, no NVIDIA GPU). **Form mode is the main path**
   (`agents/form.py`, `run_pipeline(use_form=True)`): the Scout (gpt-oss-120b) picks parts, the Adaptor fills a JSON

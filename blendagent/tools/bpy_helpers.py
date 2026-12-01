@@ -124,7 +124,7 @@ def tube(name, points, radius):
     return bpy.context.active_object
 
 
-HELPER_NAMES = ("box", "lathe", "tube", "soft_box", "taper", "paint", "smooth_profile")
+HELPER_NAMES = ("box", "lathe", "tube", "soft_box", "taper", "paint", "smooth_profile", "uv_world")
 
 
 def soft_box(name, size, center, roundness=0.25, rotation=(0.0, 0.0, 0.0)):
@@ -191,13 +191,123 @@ def _surface(mat, kind, color, axis=2):
     nt.links.new(noise.outputs["Fac"], bump.inputs["Height"])
 
 
-def paint(objs, name, color, roughness=0.5, metallic=0.0, glass=False, kind=None):
+def _texture_files(set_id):
+    """{diff, nor, rough} paths of a downloaded CC0 texture set, or None (then paint() stays procedural)."""
+    base = globals().get("TEXTURE_DIR")
+    if not base or not set_id:
+        return None
+    import os
+    d = os.path.join(base, set_id)
+    files = {k: os.path.join(d, f"{k}.jpg") for k in ("diff", "nor", "rough")}
+    if not all(os.path.exists(f) for f in files.values()):
+        return None
+    try:          # real size of one texture repeat (metres), from Poly Haven's metadata
+        with open(os.path.join(d, "tile.txt"), encoding="utf-8") as f:
+            files["tile"] = float(f.read().strip())
+    except (OSError, ValueError):
+        files["tile"] = None
+    return files
+
+
+def uv_world(obj, tile=1.0, grain_axis=None):
+    """Real-world-scale UVs (box projection: each face takes the two world axes it faces most, 1 UV unit =
+    `tile` metres), so textures have the same scale on every part and survive GLB export. grain_axis (0/1/2):
+    that world axis goes along V (wood grain along the part's length)."""
+    if obj.type != "MESH":
+        return obj
+    me = obj.data
+    layer = (me.uv_layers.active or me.uv_layers[0]) if me.uv_layers else me.uv_layers.new(name="UVMap")
+    me.uv_layers.active = layer
+    uv = layer.data
+    mw = obj.matrix_world
+    rot = mw.to_3x3()
+    verts = [mw @ v.co for v in me.vertices]
+    for poly in me.polygons:
+        n = rot @ poly.normal
+        ax = max(range(3), key=lambda i: abs(n[i]))
+        a, b = [(1, 2), (0, 2), (0, 1)][ax]
+        if grain_axis is not None and grain_axis == a:
+            a, b = b, a
+        for li in poly.loop_indices:
+            co = verts[me.loops[li].vertex_index]
+            uv[li].uv = (co[a] / tile, co[b] / tile)
+    return obj
+
+
+def _image_node(nt, path, non_color=False):
+    img = bpy.data.images.load(path, check_existing=True)
+    if non_color:
+        img.colorspace_settings.name = "Non-Color"
+    node = nt.nodes.new("ShaderNodeTexImage")
+    node.image = img
+    return node
+
+
+def _mean_color(img):
+    """Average colour of an image (to tint a texture to a requested colour)."""
+    px = list(img.pixels[:])
+    n = len(px) // 4
+    step = max(1, n // 4000) * 4
+    rs, gs, bs = px[0::step], px[1::step], px[2::step]
+    return [sum(c) / max(len(c), 1) for c in (rs, gs, bs)]
+
+
+def _textured(mat, files, color, tint, roughness):
+    """Image based PBR material: colour (optionally tinted to `color`), roughness and normal maps on the UVs."""
+    nt = mat.node_tree
+    b = nt.nodes.get("Principled BSDF")
+    diff = _image_node(nt, files["diff"])
+    if tint:      # Multiply by a constant colour (the glTF exporter turns this into baseColorFactor)
+        mean = _mean_color(diff.image)
+        fac = [min(1.0, max(0.05, color[i] / max(mean[i], 1e-3))) for i in range(3)]
+        mix = nt.nodes.new("ShaderNodeMix")
+        mix.data_type, mix.blend_type = "RGBA", "MULTIPLY"
+        mix.inputs["Factor"].default_value = 1.0
+        nt.links.new(diff.outputs["Color"], mix.inputs[6])
+        mix.inputs[7].default_value = (*fac, 1.0)
+        nt.links.new(mix.outputs[2], b.inputs["Base Color"])
+    else:
+        nt.links.new(diff.outputs["Color"], b.inputs["Base Color"])
+    rough = _image_node(nt, files["rough"], non_color=True)
+    nt.links.new(rough.outputs["Color"], b.inputs["Roughness"])
+    nrm = _image_node(nt, files["nor"], non_color=True)
+    nm = nt.nodes.new("ShaderNodeNormalMap")
+    nm.inputs["Strength"].default_value = 0.8
+    nt.links.new(nrm.outputs["Color"], nm.inputs["Color"])
+    nt.links.new(nm.outputs["Normal"], b.inputs["Normal"])
+
+
+def paint(objs, name, color, roughness=0.5, metallic=0.0, glass=False, kind=None, texture=None, tint=False,
+          tile=1.0):
     """Give one or more objects a simple realistic material (Principled BSDF). color: (r, g, b) 0..1.
     glass=True makes it clear glass (transmission). kind="wood" | "fabric" | "metal" adds grain / weave /
     brushed detail (wood grain follows each part's long axis). Reuses materials with the same name.
     Typical: wood (0.45, 0.28, 0.15) rough 0.6 kind="wood"; fabric (0.35, 0.38, 0.45) rough 0.9 kind="fabric";
     metal (0.8, 0.8, 0.82) rough 0.3 metallic 1 kind="metal"; ceramic (0.9, 0.88, 0.84) rough 0.25;
-    glass color (0.95, 0.97, 1.0) glass=True."""
+    glass color (0.95, 0.97, 1.0) glass=True.
+    texture = id of a downloaded CC0 PBR set (assets/textures/<id>): image colour / roughness / normal maps on
+    real-world UVs (tile = metres per texture repeat); tint=True recolours it to `color`. Without the files the
+    procedural look is used."""
+    files = None if glass else _texture_files(texture)
+    if files:
+        mname = f"{name}_tex"
+        mat = bpy.data.materials.get(mname)
+        if mat is None:
+            mat = bpy.data.materials.new(mname)
+            mat.use_nodes = True
+            bsdf = mat.node_tree.nodes.get("Principled BSDF")
+            bsdf.inputs["Metallic"].default_value = metallic
+            _textured(mat, files, color, tint, roughness)
+            mat.diffuse_color = (*color[:3], 1.0)
+        for o in objs if isinstance(objs, (list, tuple)) else [objs]:
+            if getattr(o, "data", None) is None or not hasattr(o.data, "materials"):
+                continue
+            d = o.dimensions
+            uv_world(o, files["tile"] or tile, max(range(3), key=lambda i: d[i]) if kind == "wood" else None)
+            o.data.materials.clear()
+            o.data.materials.append(mat)
+        return mat
+
     def material(axis):
         mname = f"{name}_{'XYZ'[axis]}" if kind in ("wood", "metal") and not glass else name
         mat = bpy.data.materials.get(mname)

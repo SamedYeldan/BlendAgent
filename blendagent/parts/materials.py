@@ -20,7 +20,9 @@ def mat_wood(objs, species="oak", painted=None):
     """
     if painted:
         return paint(objs, "PaintedWood", painted, 0.45)
-    return paint(objs, f"Wood_{species}", _WOOD.get(species, _WOOD["oak"]), 0.58, kind="wood")
+    tex = "weathered_brown_planks" if species == "weathered" else "oak_veneer_01"
+    return paint(objs, f"Wood_{species}", _WOOD.get(species, _WOOD["oak"]), 0.58, kind="wood", texture=tex,
+                 tint=species != "weathered")
 
 
 def mat_fabric(objs, color=(0.35, 0.38, 0.45), kind="linen"):
@@ -33,10 +35,12 @@ def mat_fabric(objs, color=(0.35, 0.38, 0.45), kind="linen"):
         mat_fabric(c, (0.55, 0.3, 0.25), "velvet")
     """
     if kind == "leather":
-        return paint(objs, f"Leather_{color}", color, 0.42)
-    mat = paint(objs, f"Fabric_{kind}_{color}", color, 0.95 if kind == "velvet" else 0.88, kind="fabric")
+        return paint(objs, f"Leather_{color}", color, 0.42, texture="brown_leather", tint=True)
+    tex = {"velvet": "velour_velvet", "wool": "wool_boucle"}.get(kind, "rough_linen")
+    mat = paint(objs, f"Fabric_{kind}_{color}", color, 0.95 if kind == "velvet" else 0.88, kind="fabric", texture=tex,
+                tint=True)
     if mat and kind == "velvet":
-        b = mat.node_tree.nodes.get("Principled BSDF")
+        b = mat.node_tree.nodes.get("Principled BSDF")       # (also on the textured version)
         for key in ("Sheen Weight", "Sheen"):
             if key in b.inputs:
                 b.inputs[key].default_value = 0.8
@@ -59,7 +63,8 @@ def mat_metal(objs, kind="steel"):
         mat_metal(s, "brass")
     """
     color, rough = _METAL.get(kind, _METAL["steel"])
-    return paint(objs, f"Metal_{kind}", color, rough, metallic=0.0 if kind == "black" else 1.0, kind="metal")
+    return paint(objs, f"Metal_{kind}", color, rough, metallic=0.0 if kind == "black" else 1.0, kind="metal",
+                 texture="rusty_metal_02" if kind == "rusty" else None)
 
 
 def mat_glass(objs, tint=(0.95, 0.97, 1.0), frosted=False):
@@ -110,8 +115,10 @@ def mat_stone(objs, kind="granite"):
         r = make_rock("Rock")
         mat_stone(r, "sandstone")
     """
+    tex = {"granite": "rock_face_03", "marble": "marble_01", "concrete": "concrete_floor_02",
+           "brick": "red_brick_03"}.get(kind)
     return paint(objs, f"Stone_{kind}", _STONE.get(kind, _STONE["granite"]), 0.3 if kind == "marble" else 0.85,
-                 kind="stone")
+                 kind="stone", texture=tex)
 
 
 def mat_plant(objs, kind="leaf", color=None):
@@ -127,7 +134,8 @@ def mat_plant(objs, kind="leaf", color=None):
                "bark": ((0.22, 0.15, 0.1), 0.9, "wood"), "petal": ((0.9, 0.35, 0.5), 0.5, None),
                "moss": ((0.2, 0.32, 0.1), 0.95, "fabric"), "grass": ((0.2, 0.45, 0.12), 0.6, None)}
     c, rough, k = presets.get(kind, presets["leaf"])
-    return paint(objs, f"Plant_{kind}_{color}", color or c, rough, kind=k)
+    return paint(objs, f"Plant_{kind}_{color}", color or c, rough, kind=k,
+                 texture="bark_brown_02" if kind == "bark" else None)
 
 
 def mat_light(objs, color=(1.0, 0.86, 0.62), strength=8.0):

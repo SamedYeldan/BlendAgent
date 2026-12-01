@@ -212,7 +212,7 @@ def export_glb(path):
         b = mat.node_tree.nodes.get("Principled BSDF")
         if b is None:
             continue
-        keep = {"Base Color": ("TEX_IMAGE",), "Normal": ("NORMAL_MAP",), "Roughness": ("TEX_IMAGE", "SEPARATE_COLOR"),
+        keep = {"Base Color": ("TEX_IMAGE", "MIX", "MIX_RGB"), "Normal": ("NORMAL_MAP",), "Roughness": ("TEX_IMAGE", "SEPARATE_COLOR"),
                 "Metallic": ("TEX_IMAGE", "SEPARATE_COLOR")}
         for key, ok in keep.items():
             inp = b.inputs.get(key)
@@ -239,7 +239,9 @@ def main():
     with open(args.script, "r", encoding="utf-8") as f:
         code = f.read()
     try:
-        env = {"__name__": "__main__", "bpy": bpy}
+        repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        env = {"__name__": "__main__", "bpy": bpy,       # CC0 PBR textures (python -m blendagent.tools.textures)
+               "TEXTURE_DIR": os.path.join(repo, "assets", "textures")}
         # Predefine the helper functions box(), lathe(), tube() (see bpy_helpers.py).
         helpers = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bpy_helpers.py")
         with open(helpers, "r", encoding="utf-8") as hf:

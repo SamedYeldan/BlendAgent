@@ -227,3 +227,6 @@ outputs/
 
 # Local ChromaDB index (rebuilt from knowledge/)
 .chroma/
+
+# Downloaded CC0 textures (python -m blendagent.tools.textures)
+assets/textures/
