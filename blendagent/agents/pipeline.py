@@ -390,11 +390,33 @@ def _check_name(state: State) -> str:
     return f"{name} ({state['prompt']})" if name else state["prompt"]
 
 
+_TURNED = ("make_vessel", "make_turned_solid", "make_stemmed_vessel", "make_bottle", "make_bowl")
+
+
+def _outline_object(state: State) -> bool:
+    """Is this object defined by its front outline (a glass, a vase, a bottle)? In form mode only when the form
+    builds it with a turned part: a chair got an outline from the reviewer once and then failed an outline
+    check meant for glasses."""
+    if not (state.get("subject") or {}).get("silhouette"):
+        return False
+    form = state.get("form")
+    if form is None:
+        return True
+    return any(isinstance(c, dict) and c.get("fn") in _TURNED for c in form.get("calls") or [])
+
+
+def _best_key(validation: dict | None, review: dict) -> tuple:
+    """Which reviewed version to deliver: valid first, then the score, then the shape match (ties keep the
+    earlier version)."""
+    shape = review.get("shape") if isinstance(review.get("shape"), dict) else {}
+    return (bool((validation or {}).get("ok")), review.get("score") or 0, (shape or {}).get("score") or 0.0)
+
+
 def validate(state: State) -> State:
     r = state["result"]
     v = validate_scene(r["objects"], _check_name(state), plan=state.get("plan"))
     sil = (state.get("subject") or {}).get("silhouette")
-    if sil and r.get("success") and not state.get("plan"):      # shape check for adapted outline objects
+    if sil and _outline_object(state) and r.get("success") and not state.get("plan"):   # outline objects only
         extra = silhouette_check((r.get("renders") or {}).get("front"), sil)
         if extra:
             v = {**v, "ok": False, "issues": v["issues"] + extra}
@@ -409,7 +431,7 @@ def critic_node(state: State) -> State:
     renders = state["result"]["renders"]
     sub = state.get("subject") or {}
     try:       # objective: silhouette vs the real photos (front view for turned objects, else the photo view)
-        shape = shape_score(renders.get("front") if sub.get("silhouette") else renders.get("photo"),
+        shape = shape_score(renders.get("front") if _outline_object(state) else renders.get("photo"),
                             state.get("ref_images") or [])
     except Exception:  # noqa: BLE001 - a metric must never break a run
         shape = None
@@ -423,7 +445,7 @@ def critic_node(state: State) -> State:
     extra = {}
     ref_sil = rev.get("reference_silhouette")
     subject = state.get("subject") or {}
-    if (subject.get("silhouette") is not None or ref_sil) and not subject.get("silhouette_source"):
+    if (subject.get("silhouette") is not None or ref_sil) and not subject.get("silhouette_source")             and (state.get("form") is None or _outline_object({**state, "subject": {"silhouette": [1]}})):
         # (an outline MEASURED from photos is better than one an LLM reads from them: keep it)
         try:   # the outline read from real photos replaces the scout's guess as the silhouette target
             pts = [[float(h), float(w)] for h, w in ref_sil] if isinstance(ref_sil, list) and len(ref_sil) >= 3 else None
@@ -431,7 +453,8 @@ def critic_node(state: State) -> State:
             pts = None
         if pts:
             extra["subject"] = {**subject, "silhouette": pts}
-    if rev.get("model") and (best is None or rev["score"] >= best["review"]["score"]):
+    rev_key = _best_key(state.get("validation"), rev)
+    if rev.get("model") and (best is None or rev_key > _best_key(best.get("validation"), best["review"])):
         best = {"code": state["code"], "result": state["result"], "validation": state["validation"],
                 "review": rev, "attempt": state["attempt"], "form": state.get("form")}
     if not rev.get("approved") and rev.get("form_changes"):
@@ -646,8 +669,10 @@ def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, 
     final = build_graph(use_planner, use_rag, edit=edit, use_scout=use_scout, code_edit=code_edit, timings=timings,
                         on_event=on_event).invoke(state, {"recursion_limit": 60})
     best = final.get("best")
-    if best and (not final.get("review") or (final["review"].get("score") or 0) < best["review"]["score"]
-                 or not (final["result"].get("success") and final["validation"].get("ok"))):
+    final_ok = bool(final["result"].get("success") and final["validation"].get("ok"))
+    if best and best["attempt"] != final.get("attempt") and (
+            not final.get("review") or not final_ok
+            or _best_key(final["validation"], final["review"]) < _best_key(best["validation"], best["review"])):
         # the last change made it worse (e.g. the detail pass): deliver the best reviewed version instead
         final = {**final, "result": best["result"], "validation": best["validation"], "review": best["review"],
                  "code": best["code"], "form": best.get("form") or final.get("form")}
