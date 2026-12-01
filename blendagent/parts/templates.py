@@ -57,7 +57,13 @@ def make_chair_frame(name, seat_width=0.44, seat_depth=0.44, seat_height=0.46, b
     # back legs: vertical up to the seat, then raked backwards up to the top of the back (one joined piece)
     upper = []
     for side, x in zip("LR", xs):
-        low = box(f"{name}_Back_Leg_{side}", (s, s, H + 0.02), (x, yb, (H + 0.02) / 2), bevel=0.003)
+        if leg == "square":
+            low = box(f"{name}_Back_Leg_{side}", (s, s, H + 0.02), (x, yb, (H + 0.02) / 2), bevel=0.003)
+        else:      # below the seat the back legs match the front legs (turned / tapered / round), above it a post
+            low = _leg(f"{name}_Back_Leg_{side}", leg, leg_top, s, x, yb, 0)
+            low = join([low, box(f"{name}_Back_Leg_{side}_Block", (s, s, H + 0.02 - leg_top + 0.03),
+                                 (x, yb, leg_top - 0.03 + (H + 0.02 - leg_top + 0.03) / 2), bevel=0.003)],
+                       f"{name}_Back_Leg_{side}")
         up = box(f"{name}_Back_Post_{side}", (s, s, BH - H), (x, yb, H + (BH - H) / 2), bevel=0.003)
         upper.append(up)
         out.append((low, up))
