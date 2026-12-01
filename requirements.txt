@@ -8,3 +8,4 @@ plotly>=6.0
 ddgs>=9.0
 rembg[cpu]>=2.0
 gradio_client
+scipy
