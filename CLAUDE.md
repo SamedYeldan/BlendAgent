@@ -66,6 +66,12 @@ signatures for this), final benchmark with `openai/gpt-oss-120b`.
   (`MAX_NEURAL_TRIES`); if the Spaces fail it falls back to parts. Free ZeroGPU quota is small (anonymous: a few
   minutes/day; TRELLIS asks 120 s per call): optional `HF_TOKEN` in `.env` raises it and puts TRELLIS first.
   Hunyuan3D-2's texture step was broken on its Space (2026-12-01). Dry test: `python -m tests.test_neural_dry`.
+  HF_TOKEN is set in Samed's .env (read token, works; TRELLIS ~55 s per textured mesh).
+  **Open (2026-12-01 real test, n=1):** (1) cat: scout read "oturan kedi" as a plush toy -> critic judged it as a
+  toy, score 7 (fixed in the scout prompt: keep the literal meaning; not re-tested). (2) cactus: the scout reply
+  was unusable, the run fell back to the old Planner + ReAct code loop and burned Groq calls (stopped by hand);
+  fixed: scout retries once, then keeps the form path with a minimal subject; not re-tested. Next: re-run cat +
+  cactus (ask Samed first), then Phase 5 (benchmark, MCP).
 
 - 2026-12-01 Stage 3 (library growth, no Groq used): new templates `make_sofa` (sofa / armchair / loveseat),
   `make_bed` (draped blanket, pillows), `make_lamp` (table / floor / desk, glowing bulb via `mat_light`), `make_tree`

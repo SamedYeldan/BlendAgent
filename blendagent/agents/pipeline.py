@@ -167,9 +167,17 @@ def retrieve_node(state: State) -> State:
 
 def scout_node(state: State) -> State:
     """Name the object and pick the closest tested library script to adapt (1 LLM call)."""
-    s = scout(state["prompt"], model=state.get("planner_model") or FINAL_MODEL, facts=state.get("web_facts", ""),
-              use_parts=state.get("use_parts", True))
-    out = {"llm_calls": state.get("llm_calls", 0) + 1, "reference": s.get("reference"), "parts": s.get("parts") or []}
+    model = state.get("planner_model") or FINAL_MODEL
+    s = scout(state["prompt"], model=model, facts=state.get("web_facts", ""), use_parts=state.get("use_parts", True))
+    calls = 1
+    if not s.get("english_name"):       # unusable reply (cut off / not JSON): ask once more
+        s = scout(state["prompt"], model=model, facts=state.get("web_facts", ""),
+                  use_parts=state.get("use_parts", True))
+        calls += 1
+    if not s.get("english_name") and state.get("use_form"):
+        # still nothing: keep the form path (never fall back to the old code-writing loop, it burns Groq calls)
+        s = {"english_name": state["prompt"], "features": [], "parts": [], "build": "parts"}
+    out = {"llm_calls": state.get("llm_calls", 0) + calls, "reference": s.get("reference"), "parts": s.get("parts") or []}
     if s.get("english_name"):
         out["subject"] = {k: s.get(k) for k in ("english_name", "features", "size", "materials", "silhouette",
                                                 "build")}

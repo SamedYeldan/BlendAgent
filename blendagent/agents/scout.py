@@ -60,7 +60,9 @@ The request may be in any language (e.g. Turkish: "kadeh" = wine glass, "çay ba
    Also choose "build": "parts" when it can be built from the tested parts / structure templates below
    (furniture, beds, lamps, trees, glasses, vases, bottles, bowls, buildings, simple machines), or "generate" when
    its shape is organic, sculpted or irregular and no template fits: animals, characters, figurines, statues,
-   food, shoes, plush toys, fruit, complex creatures. Those are made by an image-to-3D model instead.
+   food, shoes, fruit, complex creatures. Those are made by an image-to-3D model instead.
+   Keep the literal meaning of the request: an animal is the real animal (not a toy, plush or figurine) unless
+   the user asks for a toy.
 {step2}
 
 Return ONLY JSON:
@@ -93,10 +95,9 @@ def scout(prompt: str, model: str = FINAL_MODEL, facts: str = "", use_parts: boo
     reply = chat([{"role": "user", "content": SCOUT_PROMPT.format(prompt=prompt, step2=step2, facts=facts_text,
                                                                    answer_key=PARTS_KEY if use_parts else SCRIPT_KEY)}],
                  model=model, max_tokens=3000)
-    m = re.search(r"\{.*\}", reply, re.DOTALL)
-    try:
-        data = json.loads(m.group(0)) if m else {}
-    except json.JSONDecodeError:
+    from blendagent.agents.form import parse_json      # tolerant: trailing commas, comments
+    data = parse_json(reply)
+    if not data:
         return {}
     ref = data.get("reference")
     ref = ref if isinstance(ref, str) and ref in library() else None
