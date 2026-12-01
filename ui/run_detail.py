@@ -157,7 +157,22 @@ def render(result: dict, key: str = "rd") -> None:
     with tabs[1]:
         blend = result.get("blend_path")
         blend = blend if blend and Path(blend).exists() else str(d / "scene.blend")
-        if not Path(blend).exists():
+        glb = d / "asset.glb"
+        if glb.exists() and glb.stat().st_size < 25_000_000 and st.toggle(
+                "Gerçek malzemelerle (GLB, dokulu)", value=True, key=f"{key}_glb"):
+            import base64
+
+            import streamlit.components.v1 as components
+            data = base64.b64encode(glb.read_bytes()).decode()
+            components.html(
+                '<script type="module" src="https://unpkg.com/@google/model-viewer@3.5.0/dist/model-viewer.min.js">'
+                '</script><model-viewer src="data:model/gltf-binary;base64,' + data + '" camera-controls auto-rotate '
+                'shadow-intensity="1" exposure="1.05" environment-image="neutral" '
+                'style="width:100%;height:600px;background:linear-gradient(#20242c,#3a3f4a);border-radius:12px">'
+                '</model-viewer>', height=620)
+            st.caption(f"asset.glb · {glb.stat().st_size / 1e6:.1f} MB · fareyle döndür, tekerlekle yakınlaştır "
+                       "(oyun motorlarına giden dosyanın aynısı)")
+        elif not Path(blend).exists():
             st.info("Bu çalışmada .blend dosyası yok.")
         else:
             c1, c2, _ = st.columns([1, 1, 4])
