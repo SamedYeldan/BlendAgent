@@ -24,7 +24,9 @@ HUNYUAN = "tencent/Hunyuan3D-2"
 
 
 def _client(space: str):
+    from dotenv import load_dotenv
     from gradio_client import Client
+    load_dotenv()                                    # HF_TOKEN from .env (optional)
     return Client(space, token=os.environ.get("HF_TOKEN") or None, verbose=False)
 
 
