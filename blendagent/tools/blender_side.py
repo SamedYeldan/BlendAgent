@@ -171,6 +171,8 @@ def render_views(out_dir, bounds, resolution):
         "top": (Vector((0, 0, 1)), (0, 0, 0), (0, 1)),
         # 3/4 view from front-right-above: the only view where hidden parts (e.g. back legs) show up.
         "iso": (Vector((1, -1, 0.8)).normalized(), None, None),
+        # like a typical product photo (front-right, slightly above): compared with real photos (shape_match.py)
+        "photo": (Vector((0.6, -1, 0.35)).normalized(), None, None),
     }
 
     cam_data = bpy.data.cameras.new("_ba_cam")

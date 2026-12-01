@@ -106,12 +106,20 @@ front-view outline read from the photos as [[relative height 0..1, width as a fr
 (5-7 points, bottom to top), or null if the object is not defined by its outline (e.g. furniture)."""
 
 
+FORM_CHECK = """The model was built from this FORM of tested parts (the system turns it into geometry). After naming
+what you see, also return "form_changes": concrete changes to this form that fix your issues, e.g.
+[{"id": "chair", "set": {"back": "slats", "seat_width": 0.44}}, {"add": {"id": "saucer", "fn": "make_plate",
+"args": {"radius": 0.065}}}] ([] if nothing to change). FORM:
+"""
+
+
 def critique(render_paths: dict, prompt: str, plan_text: str | None = None,
              edit_request: str | None = None, before_renders: dict | None = None,
-             subject: dict | None = None, reference_images: list[str] | None = None) -> dict:
+             subject: dict | None = None, reference_images: list[str] | None = None,
+             form_text: str | None = None, shape: dict | None = None) -> dict:
     """Return {"approved", "score", "issues", "model", ...}. Full Gemini model first; lite ensemble as fallback."""
     kw = dict(plan_text=plan_text, edit_request=edit_request, before_renders=before_renders, subject=subject,
-              reference_images=reference_images)
+              reference_images=reference_images, form_text=form_text, shape=shape)
     full = _critique_with(render_paths, prompt, models=_models(), **kw)
     if full.get("model"):
         return full
@@ -126,7 +134,8 @@ def critique(render_paths: dict, prompt: str, plan_text: str | None = None,
 
 def _critique_with(render_paths: dict, prompt: str, models: list[str], plan_text: str | None = None,
                    edit_request: str | None = None, before_renders: dict | None = None,
-                   subject: dict | None = None, reference_images: list[str] | None = None) -> dict:
+                   subject: dict | None = None, reference_images: list[str] | None = None,
+                   form_text: str | None = None, shape: dict | None = None) -> dict:
     """Return {"approved": bool, "score": int, "issues": [str], "model": str}.
 
     render_paths: {"front", "side", "top", "iso": png path} as returned by execute_script.
@@ -160,6 +169,11 @@ def _critique_with(render_paths: dict, prompt: str, models: list[str], plan_text
                 contents += [f"BEFORE the edit, {view.upper()} view:",
                              types.Part.from_bytes(data=f.read(), mime_type="image/png")]
 
+    if shape:
+        contents.append(f"Measured silhouette match of the model with the real photos: {shape.get('score')} "
+                        "(1 = identical outline, below 0.6 = clearly different shape).")
+    if form_text:   # form mode: the reviewer can say exactly which form entry to change
+        contents.append(FORM_CHECK + form_text)
     if plan_text:   # given last, so the object is named from the images before the plan is read
         contents.append("The intended part plan (use it only after naming what you see; it may itself be "
                         f"wrong):\n{plan_text}")
@@ -179,6 +193,8 @@ def _critique_with(render_paths: dict, prompt: str, models: list[str], plan_text
                        "identified_as": data.get("identified_as"),
                        "matches_request": data.get("matches_request"),
                        "reference_silhouette": data.get("reference_silhouette") if refs else None,
+                       "form_changes": [c for c in data.get("form_changes") or [] if isinstance(c, dict)][:6]
+                       if form_text else [],
                        "model": model}
                 if out["score"] < (LITE_APPROVE_SCORE if "lite" in model else APPROVE_SCORE):
                     out["approved"] = False

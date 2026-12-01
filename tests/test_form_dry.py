@@ -45,3 +45,26 @@ assert ("adapt", "form") in steps and ("adapt", "form_fix") in steps, steps
 assert r["success"] and r["validation"]["ok"]
 assert "crashed" in calls["prompts"][1] or "Traceback" in calls["prompts"][1], "the fix prompt must show the error"
 print("OK", r["out_dir"])
+
+# --- round 2: with a (fake) critic that first rejects with a concrete form change, then approves ---
+import blendagent.agents.pipeline as pipe  # noqa: E402
+
+reviews = []
+
+
+def fake_critique(renders, prompt, *a, **kw):
+    assert kw.get("form_text"), "the critic must get the form"
+    ok = len(reviews) >= 1
+    rev = {"approved": ok, "score": 9 if ok else 6, "issues": [] if ok else ["back legs do not continue up"],
+           "model": "fake", "form_changes": [] if ok else [{"id": "chair", "set": {"back": "ladder"}}]}
+    reviews.append(rev)
+    return rev
+
+
+pipe.critique = fake_critique
+calls["form"], calls["prompts"] = 1, []
+r = run_pipeline("ahşap sandalye", use_critic=True, beauty=False, use_web=False)
+steps = [(h["step"], h.get("mode")) for h in r["history"]]
+print(steps)
+assert any('"back": "ladder"' in p for p in calls["prompts"]), "critic's form change must reach the Adaptor"
+print("OK critic loop", r["review"]["score"])

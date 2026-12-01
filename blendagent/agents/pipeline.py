@@ -29,7 +29,8 @@ from langgraph.graph import END, StateGraph
 from blendagent.agents.critic import critique
 from blendagent.agents.plan_compiler import compile_plan
 from blendagent.agents.react_coder import describe_failure, react_fix
-from blendagent.agents.form import fill_form, revise_form
+from blendagent.agents.form import fill_form, form_to_text, revise_form
+from blendagent.tools.shape_match import shape_score
 from blendagent.agents.scout import adapt, compose, photo_outline, reference_photos, research, revise, scout
 from blendagent.agents.planner import (edit_plan, identify, make_plan, plan_diff, plan_to_text, revise_plan,
                                        subject_of)
@@ -197,7 +198,13 @@ def research_node(state: State) -> State:
 def _problems(state: State) -> list[str]:
     rev = state.get("review")
     if rev and not rev.get("approved") and rev.get("issues"):
-        return list(rev["issues"])
+        out = list(rev["issues"])
+        if rev.get("form_changes"):
+            out.append("The reviewer (who sees the renders and the photos) suggests these form changes: "
+                       + json.dumps(rev["form_changes"]))
+        if rev.get("shape"):
+            out.append(f"Silhouette match with the real photos: {rev['shape'].get('score')} (1 = identical).")
+        return out
     errors = [i for i in (state.get("validation") or {}).get("issues", []) if i["severity"] == "error"]
     r = state.get("result") or {}
     if r and not r.get("success"):
@@ -387,10 +394,19 @@ def validate(state: State) -> State:
 
 
 def critic_node(state: State) -> State:
-    rev = critique(state["result"]["renders"], state["prompt"], state.get("plan_text"),
+    renders = state["result"]["renders"]
+    sub = state.get("subject") or {}
+    try:       # objective: silhouette vs the real photos (front view for turned objects, else the photo view)
+        shape = shape_score(renders.get("front") if sub.get("silhouette") else renders.get("photo"),
+                            state.get("ref_images") or [])
+    except Exception:  # noqa: BLE001 - a metric must never break a run
+        shape = None
+    rev = critique(renders, state["prompt"], state.get("plan_text"),
                    edit_request=state.get("edit_request"), before_renders=state.get("base_renders"),
                    subject=subject_of(state.get("plan"), state.get("subject")),
-                   reference_images=state.get("ref_images"))
+                   reference_images=state.get("ref_images"),
+                   form_text=form_to_text(state.get("form")) if state.get("form") else None, shape=shape)
+    rev["shape"] = shape
     best = state.get("best")
     extra = {}
     ref_sil = rev.get("reference_silhouette")
@@ -410,7 +426,8 @@ def critic_node(state: State) -> State:
             "history": _log(state, step="critic", attempt=state["attempt"], approved=rev["approved"],
                             score=rev["score"], issues=rev["issues"], model=rev.get("model"),
                             skipped=rev.get("skipped"), identified_as=rev.get("identified_as"),
-                            matches_request=rev.get("matches_request"), missing_features=rev.get("missing_features"))}
+                            matches_request=rev.get("matches_request"), shape=shape,
+                            form_changes=rev.get("form_changes"), missing_features=rev.get("missing_features"))}
 
 
 def replan_node(state: State) -> State:

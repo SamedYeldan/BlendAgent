@@ -57,6 +57,17 @@ signatures for this), final benchmark with `openai/gpt-oss-120b`.
 
 ## Decisions
 
+- 2026-12-01 (Samed gave full control; free only, no NVIDIA GPU). **Form mode is the main path**
+  (`agents/form.py`, `run_pipeline(use_form=True)`): the Scout (gpt-oss-120b) picks parts, the Adaptor fills a JSON
+  FORM of part / template calls, `compile_form()` writes the code deterministically: unknown args dropped, numbers
+  clamped to each part's `RANGES:`, unknown `OPTIONS:` -> default (docstring sections, parsed by
+  `parts.catalog()`), notes fed back next round. `place_on` / `settle` (parts/_core.py) seat items on real surfaces
+  by ray casts. Failures and critic rejections go back to the form (no code-writing LLM, no ReAct on this path).
+  The critic gets the form text and returns `form_changes`; it also sees an objective **shape score**
+  (`tools/shape_match.py`: rembg IS-Net cut-out of the reference photos vs the render mask, balanced IoU +
+  aspect; "photo" render view = front-right product-shot angle; front view for turned objects). Gemma was tried
+  and cancelled (503 overload). Dry test without any LLM: `python -m tests.test_form_dry`.
+
 - 2026-11-27 (Samed): **compose from tested PARTS** is the main path. The Scout picks part functions from
   `blendagent/parts` (`use_parts=True`, default), the Adaptör `compose()`s them (sizes, positions, repeats,
   materials); revise/detail passes get the part signatures. Whole-object adaptation (`reference`) is the fallback
