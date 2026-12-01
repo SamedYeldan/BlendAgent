@@ -28,7 +28,8 @@ def run(method: str, prompt: str, model: str) -> dict:
                          max_code_attempts=3, method="coder")
     else:   # "full" = planner + coder + validator + critic + RAG; "full_norag" = same without RAG
         r = run_pipeline(prompt, model, use_planner=True, use_critic=True, use_rag=(method == "full"),
-                         max_code_attempts=4, max_critic_rounds=2, method=method)
+                         max_code_attempts=4, max_critic_rounds=2, method=method,
+                         use_recipes=False)          # fair benchmark: no approved forms from earlier runs
     # Neutral judge: the same critic call (no plan shown) on every method's final result.
     # This is only a measurement; it is never fed back.
     r["judge"] = critique(r["renders"], prompt) if r.get("renders") else None

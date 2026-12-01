@@ -30,6 +30,7 @@ from blendagent.agents.critic import critique
 from blendagent.agents.plan_compiler import compile_plan
 from blendagent.agents.react_coder import describe_failure, react_fix
 from blendagent.agents.form import fill_form, form_to_text, revise_form
+from blendagent.recipes import find_recipe, save_recipe
 from blendagent.tools.shape_match import shape_score
 from blendagent.agents.scout import adapt, compose, photo_outline, reference_photos, research, revise, scout
 from blendagent.agents.planner import (edit_plan, identify, make_plan, plan_diff, plan_to_text, revise_plan,
@@ -76,6 +77,7 @@ class State(TypedDict, total=False):
     use_parts: bool            # compose mode: the scout picks tested parts, the Adaptor composes them
     parts: list[str]           # part functions the scout picked (blendagent/parts)
     use_form: bool             # form mode: the LLM fills a FORM of part / template calls, the system writes the code
+    use_recipes: bool          # start from an approved form of a similar object (self-growing library)
     form: dict                 # the current form
     form_notes: list[str]      # what the form compiler clamped / ignored (shown to the LLM next round)
     web_facts: str
@@ -254,8 +256,10 @@ DETAIL_PROBLEMS = ["The model was approved. Make it a finished, sellable asset: 
 def _form_step(state: State, subject: dict, parts: list[str] | None, model: str) -> State:
     """Form mode: first form, or a corrected form (after checks / the critic / a user's edit)."""
     facts = state.get("web_facts", "")
+    recipe = None
     if not state.get("form"):
-        out = fill_form(state["prompt"], subject, parts or [], facts, model=model)
+        recipe = find_recipe(subject, state["prompt"]) if state.get("use_recipes") else None
+        out = fill_form(state["prompt"], subject, parts or [], facts, model=model, recipe=recipe)
         mode = "form"
     elif state.get("detail_now"):
         out = revise_form(state["prompt"], subject, state["form"], DETAIL_PROBLEMS, parts, facts, model=model)
@@ -273,7 +277,8 @@ def _form_step(state: State, subject: dict, parts: list[str] | None, model: str)
             "review": None, "stuck": False, "detail_now": False, "detailed": state.get("detailed") or mode == "detail",
             "llm_calls": state.get("llm_calls", 0) + out["llm_calls"],
             "history": _log(state, step="adapt", mode=mode, attempt=attempt, parts=parts, form=out["form"],
-                            notes=out["notes"], request=state.get("edit_request") if mode == "edit" else None)}
+                            notes=out["notes"], request=state.get("edit_request") if mode == "edit" else None,
+                            recipe=recipe.get("name") if recipe else None)}
 
 
 def plan_node(state: State) -> State:
@@ -421,7 +426,7 @@ def critic_node(state: State) -> State:
             extra["subject"] = {**subject, "silhouette": pts}
     if rev.get("model") and (best is None or rev["score"] >= best["review"]["score"]):
         best = {"code": state["code"], "result": state["result"], "validation": state["validation"],
-                "review": rev, "attempt": state["attempt"]}
+                "review": rev, "attempt": state["attempt"], "form": state.get("form")}
     return {**extra, "review": rev, "critic_rounds": state.get("critic_rounds", 0) + 1, "best": best,
             "history": _log(state, step="critic", attempt=state["attempt"], approved=rev["approved"],
                             score=rev["score"], issues=rev["issues"], model=rev.get("model"),
@@ -602,7 +607,7 @@ def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, 
                  on_event: Callable[[dict], None] | None = None,
                  use_scout: bool | None = None, use_web: bool = True, subject: dict | None = None,
                  beauty: bool = True, use_parts: bool = True, use_form: bool = True,
-                 initial_form: dict | None = None) -> dict:
+                 initial_form: dict | None = None, use_recipes: bool = True) -> dict:
     """Run the agent pipeline; returns the final attempt's execute result plus metadata.
 
     Edit mode (initial_plan + edit_request): the Planner changes the existing plan, then the usual
@@ -617,7 +622,7 @@ def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, 
     state: State = {"prompt": prompt, "model": model, "use_planner": use_planner,
                     "use_critic": use_critic, "use_rag": use_rag, "planner_model": planner_model, "max_code_attempts": max_code_attempts,
                     "max_critic_rounds": max_critic_rounds, "use_scout": use_scout, "use_web": use_web,
-                    "use_parts": use_parts, "use_form": use_form}
+                    "use_parts": use_parts, "use_form": use_form, "use_recipes": use_recipes}
     if initial_form:                  # edit a form run: the change is made in its form
         state["form"] = initial_form
     if subject:
@@ -636,7 +641,7 @@ def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, 
                  or not (final["result"].get("success") and final["validation"].get("ok"))):
         # the last change made it worse (e.g. the detail pass): deliver the best reviewed version instead
         final = {**final, "result": best["result"], "validation": best["validation"], "review": best["review"],
-                 "code": best["code"]}
+                 "code": best["code"], "form": best.get("form") or final.get("form")}
         final["history"] = final["history"] + [{"step": "keep_best", "attempt": best["attempt"],
                                                  "score": best["review"]["score"]}]
     result = dict(final["result"])
@@ -657,6 +662,13 @@ def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, 
         "parts": final.get("parts") or [], "form": final.get("form"), "form_notes": final.get("form_notes"),
         "web_facts": final.get("web_facts"), "ref_images": final.get("ref_images"),
     })
+    if use_recipes and use_form and result.get("success") and final["validation"].get("ok") and not edit_request:
+        try:       # self-growing library: an approved form becomes a recipe for similar requests
+            saved = save_recipe(prompt, final.get("subject") or {}, final.get("form"), final.get("review") or {},
+                                result.get("out_dir"))
+            result["recipe_saved"] = str(saved) if saved else None
+        except Exception:  # noqa: BLE001 - the library must never break a run
+            result["recipe_saved"] = None
     with open(f"{result['out_dir']}/result.json", "w", encoding="utf-8") as f:
         json.dump(result, f, indent=2)
     return result

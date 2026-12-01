@@ -217,10 +217,18 @@ def _names(parts: list[str] | None, form: dict | None = None, subject: dict | No
     return list(dict.fromkeys(n for n in base if n in parts_lib.catalog()))
 
 
-def fill_form(prompt: str, subject: dict, parts: list[str], facts: str = "", model: str = FINAL_MODEL) -> dict:
-    """First form. Returns {form, code, notes, llm_calls}."""
-    text = (_subject_text(prompt, subject, facts) + "\n\n" + FORM_RULES + "\n\nParts you can use:\n"
-            + parts_lib.catalog_text(_names(parts, None, subject), with_examples=True))
+def fill_form(prompt: str, subject: dict, parts: list[str], facts: str = "", model: str = FINAL_MODEL,
+              recipe: dict | None = None) -> dict:
+    """First form. recipe = an approved form of a similar object (self-growing library) to start from.
+    Returns {form, code, notes, llm_calls}."""
+    start = ""
+    if recipe and recipe.get("form"):
+        start = (f"\n\nAn APPROVED form of a similar object (\"{recipe.get('name')}\", reviewer score "
+                 f"{recipe.get('score')}) - start from it and change only what differs for this request:\n"
+                 + json.dumps(recipe["form"], indent=1))
+    text = (_subject_text(prompt, subject, facts) + start + "\n\n" + FORM_RULES + "\n\nParts you can use:\n"
+            + parts_lib.catalog_text(_names(parts, recipe.get("form") if recipe else None, subject),
+                                     with_examples=True))
     reply = chat([{"role": "system", "content": "You design 3D assets for Blender by filling in a form of tested "
                                                 "parts. Answer with JSON only."},
                   {"role": "user", "content": text}], model=model, max_tokens=4000)

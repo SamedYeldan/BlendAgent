@@ -4,6 +4,10 @@
 """
 
 import json
+import tempfile
+from pathlib import Path
+
+import blendagent.recipes as recipes_mod
 
 import blendagent.agents.form as form_mod
 import blendagent.agents.scout as scout_mod
@@ -34,6 +38,7 @@ def fake_chat(messages, model=None, **kw):
     return json.dumps(f)
 
 
+recipes_mod.RECIPES = Path(tempfile.mkdtemp())          # never write test recipes into the real library
 scout_mod.chat = fake_chat
 form_mod.chat = fake_chat
 
@@ -68,3 +73,11 @@ steps = [(h["step"], h.get("mode")) for h in r["history"]]
 print(steps)
 assert any('"back": "ladder"' in p for p in calls["prompts"]), "critic's form change must reach the Adaptor"
 print("OK critic loop", r["review"]["score"])
+
+# --- round 3: the approved form was saved as a recipe and the next similar request starts from it ---
+assert r.get("recipe_saved"), "an approved form must become a recipe"
+calls["form"], calls["prompts"] = 1, []
+reviews.clear()
+r = run_pipeline("çam sandalye", use_critic=False, beauty=False, use_web=False)
+assert any("APPROVED form of a similar object" in p for p in calls["prompts"]), "the recipe must reach the form"
+print("OK recipe reused", [h.get("recipe") for h in r["history"] if h.get("step") == "adapt"])
