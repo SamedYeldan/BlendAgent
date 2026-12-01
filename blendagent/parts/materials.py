@@ -36,7 +36,7 @@ def mat_fabric(objs, color=(0.35, 0.38, 0.45), kind="linen"):
     """
     if kind == "leather":
         return paint(objs, f"Leather_{color}", color, 0.42, texture="brown_leather", tint=True)
-    tex = {"velvet": "velour_velvet", "wool": "wool_boucle"}.get(kind, "rough_linen")
+    tex = {"velvet": "velour_velvet", "wool": "poly_wool_herringbone"}.get(kind, "rough_linen")
     mat = paint(objs, f"Fabric_{kind}_{color}", color, 0.95 if kind == "velvet" else 0.88, kind="fabric", texture=tex,
                 tint=True)
     if mat and kind == "velvet":

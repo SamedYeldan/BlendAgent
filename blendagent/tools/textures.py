@@ -1,6 +1,7 @@
 r"""Download the free CC0 PBR texture sets the materials use (Poly Haven, public domain), 1K JPG:
 colour, OpenGL normal and roughness maps -> assets/textures/<id>/{diff,nor,rough}.jpg + tile.txt (real size of
-one repeat in metres). Without them every material stays procedural, so this is optional.
+one repeat in metres) + tint.jpg (grey version with the same pattern, recoloured in Blender to any requested
+colour: a coloured photo cannot be tinted to every colour by multiplying). Without them every material stays procedural, so this is optional.
 
     .venv\Scripts\python.exe -m blendagent.tools.textures            all sets (~30 MB)
     .venv\Scripts\python.exe -m blendagent.tools.textures --list     what is used / already here
@@ -23,7 +24,7 @@ SETS = {   # id: what uses it (parts/materials.py)
     "weathered_brown_planks": "mat_wood weathered",
     "rough_linen": "mat_fabric linen / cotton (tinted)",
     "velour_velvet": "mat_fabric velvet (tinted)",
-    "wool_boucle": "mat_fabric wool (tinted)",
+    "poly_wool_herringbone": "mat_fabric wool (tinted)",
     "brown_leather": "mat_fabric leather (tinted)",
     "rusty_metal_02": "mat_metal rusty",
     "rock_face_03": "mat_stone granite",
@@ -41,12 +42,27 @@ def _get(url: str) -> bytes:
 
 
 def have(set_id: str) -> bool:
-    return all((DIR / set_id / f"{k}.jpg").exists() for k in MAPS)
+    return all((DIR / set_id / f"{k}.jpg").exists() for k in MAPS) and (DIR / set_id / "tint.jpg").exists()
+
+
+def make_tint(set_id: str, target: float = 0.78) -> None:
+    """Grey copy of the colour map, brightened so its mean is `target` (sRGB): multiplying it by a colour
+    gives that colour with the texture's pattern."""
+    from PIL import Image, ImageOps
+    im = ImageOps.grayscale(Image.open(DIR / set_id / "diff.jpg"))
+    px = list(im.getdata())
+    mean = sum(px) / len(px) / 255
+    k = target / max(mean, 1e-3)
+    im = im.point(lambda v: max(0, min(255, round(v * k))))
+    im.convert("RGB").save(DIR / set_id / "tint.jpg", quality=92)
 
 
 def download(set_id: str, res: str = "1k") -> int:
     """Fetch one set; returns the bytes written (0 if it was already here)."""
     if have(set_id):
+        return 0
+    if all((DIR / set_id / f"{k}.jpg").exists() for k in MAPS):
+        make_tint(set_id)
         return 0
     files = json.loads(_get(f"{API}/files/{set_id}"))
     out = DIR / set_id
@@ -65,6 +81,7 @@ def download(set_id: str, res: str = "1k") -> int:
             (out / "tile.txt").write_text(str(round(float(dims[0]) / 1000, 3)), encoding="utf-8")
     except Exception:  # noqa: BLE001 - the size is optional (default 1 m)
         pass
+    make_tint(set_id)
     return total
 
 

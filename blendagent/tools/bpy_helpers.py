@@ -191,6 +191,9 @@ def _surface(mat, kind, color, axis=2):
     nt.links.new(noise.outputs["Fac"], bump.inputs["Height"])
 
 
+_GRAIN_ON_U = ("weathered_brown_planks",)     # texture sets whose grain runs left-right in the image
+
+
 def _texture_files(set_id):
     """{diff, nor, rough} paths of a downloaded CC0 texture set, or None (then paint() stays procedural)."""
     base = globals().get("TEXTURE_DIR")
@@ -201,6 +204,8 @@ def _texture_files(set_id):
     files = {k: os.path.join(d, f"{k}.jpg") for k in ("diff", "nor", "rough")}
     if not all(os.path.exists(f) for f in files.values()):
         return None
+    tint = os.path.join(d, "tint.jpg")
+    files["tint"] = tint if os.path.exists(tint) else None
     try:          # real size of one texture repeat (metres), from Poly Haven's metadata
         with open(os.path.join(d, "tile.txt"), encoding="utf-8") as f:
             files["tile"] = float(f.read().strip())
@@ -209,10 +214,10 @@ def _texture_files(set_id):
     return files
 
 
-def uv_world(obj, tile=1.0, grain_axis=None):
+def uv_world(obj, tile=1.0, grain_axis=None, grain_on_u=False):
     """Real-world-scale UVs (box projection: each face takes the two world axes it faces most, 1 UV unit =
     `tile` metres), so textures have the same scale on every part and survive GLB export. grain_axis (0/1/2):
-    that world axis goes along V (wood grain along the part's length)."""
+    that world axis goes along V (wood grain along the part's length), or along U with grain_on_u=True."""
     if obj.type != "MESH":
         return obj
     me = obj.data
@@ -226,7 +231,7 @@ def uv_world(obj, tile=1.0, grain_axis=None):
         n = rot @ poly.normal
         ax = max(range(3), key=lambda i: abs(n[i]))
         a, b = [(1, 2), (0, 2), (0, 1)][ax]
-        if grain_axis is not None and grain_axis == a:
+        if grain_axis is not None and grain_axis == (b if grain_on_u else a):
             a, b = b, a
         for li in poly.loop_indices:
             co = verts[me.loops[li].vertex_index]
@@ -244,22 +249,27 @@ def _image_node(nt, path, non_color=False):
 
 
 def _mean_color(img):
-    """Average colour of an image (to tint a texture to a requested colour)."""
+    """Average LINEAR colour of an image (img.pixels of an 8-bit sRGB image are sRGB values)."""
     px = list(img.pixels[:])
     n = len(px) // 4
     step = max(1, n // 4000) * 4
-    rs, gs, bs = px[0::step], px[1::step], px[2::step]
-    return [sum(c) / max(len(c), 1) for c in (rs, gs, bs)]
+
+    def lin(c):
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    return [sum(lin(v) for v in px[ch::step]) / max(len(px[ch::step]), 1) for ch in range(3)]
 
 
 def _textured(mat, files, color, tint, roughness):
     """Image based PBR material: colour (optionally tinted to `color`), roughness and normal maps on the UVs."""
     nt = mat.node_tree
     b = nt.nodes.get("Principled BSDF")
-    diff = _image_node(nt, files["diff"])
+    diff = _image_node(nt, files["tint"] if tint and files.get("tint") else files["diff"])
     if tint:      # Multiply by a constant colour (the glTF exporter turns this into baseColorFactor)
         mean = _mean_color(diff.image)
-        fac = [min(1.0, max(0.05, color[i] / max(mean[i], 1e-3))) for i in range(3)]
+        # requested colours are read as screen (sRGB-like) colours, the way people and LLMs pick them: walnut
+        # (0.24, 0.14, 0.08) is a dark brown, not the pale tan the same numbers give as linear values
+        target = [max(c, 0.0) ** 2.0 for c in color[:3]]
+        fac = [min(1.0, max(0.01, target[i] / max(mean[i], 1e-3))) for i in range(3)]
         mix = nt.nodes.new("ShaderNodeMix")
         mix.data_type, mix.blend_type = "RGBA", "MULTIPLY"
         mix.inputs["Factor"].default_value = 1.0
@@ -303,7 +313,8 @@ def paint(objs, name, color, roughness=0.5, metallic=0.0, glass=False, kind=None
             if getattr(o, "data", None) is None or not hasattr(o.data, "materials"):
                 continue
             d = o.dimensions
-            uv_world(o, files["tile"] or tile, max(range(3), key=lambda i: d[i]) if kind == "wood" else None)
+            uv_world(o, files["tile"] or tile, max(range(3), key=lambda i: d[i]) if kind == "wood" else None,
+                     grain_on_u=texture in _GRAIN_ON_U)
             o.data.materials.clear()
             o.data.materials.append(mat)
         return mat
