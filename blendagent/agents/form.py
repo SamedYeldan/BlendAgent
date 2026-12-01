@@ -260,6 +260,58 @@ def revise_form(prompt: str, subject: dict, form: dict, problems: list[str], par
     return {"form": new, "code": code, "notes": n, "llm_calls": 1}
 
 
+def merge_locks(locks: dict | None, changes: list | None) -> dict:
+    """Add a reviewer's form_changes ({"id", "set": {...}} or {"add": call}) to the locked changes; a newer change
+    of the same setting replaces the older one."""
+    out = {"set": {k: dict(v) for k, v in ((locks or {}).get("set") or {}).items()},
+           "add": list((locks or {}).get("add") or [])}
+    for c in changes or []:
+        if not isinstance(c, dict):
+            continue
+        if isinstance(c.get("set"), dict) and c.get("id"):
+            out["set"].setdefault(str(c["id"]), {}).update(c["set"])
+        elif isinstance(c.get("add"), dict) and c["add"].get("fn"):
+            if c["add"].get("id") not in [a.get("id") for a in out["add"]]:
+                out["add"].append(c["add"])
+    return out
+
+
+def _find_call(calls: list, cid: str) -> dict | None:
+    for c in calls:
+        if isinstance(c, dict) and str(c.get("id")) == cid:
+            return c
+    cat = parts_lib.catalog()
+    tmpl = [c for c in calls if isinstance(c, dict) and cat.get(str(c.get("fn")), {}).get("category") == "templates"]
+    return tmpl[0] if len(tmpl) == 1 else None          # a single template: the reviewer means that one
+
+
+def apply_locks(form: dict, locks: dict | None) -> tuple[dict, list[str]]:
+    """Put the reviewer's requested changes back if a revision dropped or reverted them (the Adaptor flip-flopped:
+    stretchers box -> none -> box). Returns (form, notes)."""
+    if not locks or not form:
+        return form, []
+    form = json.loads(json.dumps(form))
+    calls = form.setdefault("calls", [])
+    notes = []
+    for cid, values in (locks.get("set") or {}).items():
+        call = _find_call(calls, cid)
+        if call is None:
+            continue
+        args = call.setdefault("args", {})
+        for k, v in values.items():
+            if k == "outline" or args.get(k) == v:
+                continue                                 # a measured outline is set by the system anyway
+            notes.append(f"kept the reviewer's change {call.get('id') or call.get('fn')}.{k}={v!r} "
+                         f"(the revision had {args.get(k)!r})")
+            args[k] = v
+    ids = {str(c.get("id")) for c in calls if isinstance(c, dict)}
+    for add in locks.get("add") or []:
+        if str(add.get("id")) not in ids:
+            calls.append(add)
+            notes.append(f"kept the reviewer's added part {add.get('id') or add.get('fn')}")
+    return form, notes
+
+
 def form_to_text(form: dict | None) -> str:
     """Short human / reviewer readable summary of a form."""
     lines = []

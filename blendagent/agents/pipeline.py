@@ -29,7 +29,8 @@ from langgraph.graph import END, StateGraph
 from blendagent.agents.critic import critique
 from blendagent.agents.plan_compiler import compile_plan
 from blendagent.agents.react_coder import describe_failure, react_fix
-from blendagent.agents.form import fill_form, form_to_text, revise_form
+from blendagent.agents.form import (apply_locks, compile_form, fill_form, form_to_text, merge_locks,
+                                    revise_form)
 from blendagent.recipes import find_recipe, save_recipe
 from blendagent.tools.shape_match import shape_score
 from blendagent.agents.scout import adapt, compose, photo_outline, reference_photos, research, revise, scout
@@ -80,6 +81,7 @@ class State(TypedDict, total=False):
     use_recipes: bool          # start from an approved form of a similar object (self-growing library)
     form: dict                 # the current form
     form_notes: list[str]      # what the form compiler clamped / ignored (shown to the LLM next round)
+    form_locks: dict           # the reviewer's requested form changes: kept in every later revision
     web_facts: str
     ref_images: list[str]      # web photos of the real object, shown to the critic
     adapted: bool              # the current code comes from adapting a library script (no part plan)
@@ -272,6 +274,11 @@ def _form_step(state: State, subject: dict, parts: list[str] | None, model: str)
         out = revise_form(state["prompt"], subject, state["form"], _problems(state), parts, facts,
                           notes=state.get("form_notes"), model=model)
         mode = "form_fix"
+    if mode in ("form_fix", "detail") and state.get("form_locks"):
+        locked, lock_notes = apply_locks(out["form"], state["form_locks"])
+        if lock_notes:
+            code, n = compile_form(locked, subject.get("english_name") or state["prompt"], subject)
+            out = {**out, "form": locked, "code": code, "notes": n + lock_notes}
     attempt = state.get("attempt", 0) + 1
     return {"code": out["code"], "form": out["form"], "form_notes": out["notes"], "attempt": attempt, "adapted": True,
             "review": None, "stuck": False, "detail_now": False, "detailed": state.get("detailed") or mode == "detail",
@@ -427,6 +434,8 @@ def critic_node(state: State) -> State:
     if rev.get("model") and (best is None or rev["score"] >= best["review"]["score"]):
         best = {"code": state["code"], "result": state["result"], "validation": state["validation"],
                 "review": rev, "attempt": state["attempt"], "form": state.get("form")}
+    if not rev.get("approved") and rev.get("form_changes"):
+        extra["form_locks"] = merge_locks(state.get("form_locks"), rev["form_changes"])
     return {**extra, "review": rev, "critic_rounds": state.get("critic_rounds", 0) + 1, "best": best,
             "history": _log(state, step="critic", attempt=state["attempt"], approved=rev["approved"],
                             score=rev["score"], issues=rev["issues"], model=rev.get("model"),

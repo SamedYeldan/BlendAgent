@@ -72,7 +72,9 @@ r = run_pipeline("ahşap sandalye", use_critic=True, beauty=False, use_web=False
 steps = [(h["step"], h.get("mode")) for h in r["history"]]
 print(steps)
 assert any('"back": "ladder"' in p for p in calls["prompts"]), "critic's form change must reach the Adaptor"
-print("OK critic loop", r["review"]["score"])
+chair_args = next(c for c in r["form"]["calls"] if c.get("fn") == "make_chair_frame")["args"]
+assert chair_args.get("back") == "ladder", "the reviewer's change must survive a revision that reverts it"
+print("OK critic loop", r["review"]["score"], "| locked change kept:", chair_args.get("back"))
 
 # --- round 3: the approved form was saved as a recipe and the next similar request starts from it ---
 assert r.get("recipe_saved"), "an approved form must become a recipe"
