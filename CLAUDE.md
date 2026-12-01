@@ -57,6 +57,16 @@ signatures for this), final benchmark with `openai/gpt-oss-120b`.
 
 ## Decisions
 
+- 2026-12-01 Phase 4 (hybrid): the Scout also returns `"build": "parts" | "generate"`. Organic / sculpted objects
+  (animals, characters, food, statues ...) go to the **neural path** (`tools/neural.py`, `pipeline._neural_step`):
+  FLUX.1-schnell image (free HF Space) -> rembg cut-out (colours bled past the edge) -> TRELLIS (textured GLB) or
+  Hunyuan3D-2 shape (~25 s GPU) -> `import_generated()` (parts/neural.py: loose debris removed, real height, z = 0,
+  decimated, the cut-out projected from the front when the mesh has no texture, faces turned away get the average
+  colour). A rejection makes a new image (other seed, reviewer issues in the prompt); max 2 generations
+  (`MAX_NEURAL_TRIES`); if the Spaces fail it falls back to parts. Free ZeroGPU quota is small (anonymous: a few
+  minutes/day; TRELLIS asks 120 s per call): optional `HF_TOKEN` in `.env` raises it and puts TRELLIS first.
+  Hunyuan3D-2's texture step was broken on its Space (2026-12-01). Dry test: `python -m tests.test_neural_dry`.
+
 - 2026-12-01 Stage 3 (library growth, no Groq used): new templates `make_sofa` (sofa / armchair / loveseat),
   `make_bed` (draped blanket, pillows), `make_lamp` (table / floor / desk, glowing bulb via `mat_light`), `make_tree`
   (broadleaf / conifer / palm / dead); these apply default materials, a form material call can target parts with

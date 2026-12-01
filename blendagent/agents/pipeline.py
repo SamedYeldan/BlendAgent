@@ -21,7 +21,9 @@ Loop limits: max_code_attempts (code generations in total) and max_critic_rounds
 from __future__ import annotations
 
 import json
+import re
 import time
+from pathlib import Path
 from typing import Callable, TypedDict
 
 from langgraph.graph import END, StateGraph
@@ -82,6 +84,9 @@ class State(TypedDict, total=False):
     form: dict                 # the current form
     form_notes: list[str]      # what the form compiler clamped / ignored (shown to the LLM next round)
     form_locks: dict           # the reviewer's requested form changes: kept in every later revision
+    use_neural: bool           # organic objects ("build": "generate") may use the image-to-3D path
+    neural: dict               # the current generated mesh (tools/neural.py) when the neural path is used
+    neural_tries: int          # generations used in this run (free GPU quota is small)
     web_facts: str
     ref_images: list[str]      # web photos of the real object, shown to the critic
     adapted: bool              # the current code comes from adapting a library script (no part plan)
@@ -166,7 +171,8 @@ def scout_node(state: State) -> State:
               use_parts=state.get("use_parts", True))
     out = {"llm_calls": state.get("llm_calls", 0) + 1, "reference": s.get("reference"), "parts": s.get("parts") or []}
     if s.get("english_name"):
-        out["subject"] = {k: s.get(k) for k in ("english_name", "features", "size", "materials", "silhouette")}
+        out["subject"] = {k: s.get(k) for k in ("english_name", "features", "size", "materials", "silhouette",
+                                                "build")}
         if state.get("use_web", True):
             out["ref_images"] = reference_photos(s["english_name"])
             if s.get("silhouette"):        # outline object: measure the real outline from product photos
@@ -185,7 +191,8 @@ def scout_node(state: State) -> State:
                           outline_source=sub.get("silhouette_source"), measured_outline=sub.get("silhouette")
                           if sub.get("silhouette_source") else None,
                           size=s.get("size"), materials=s.get("materials"), silhouette=s.get("silhouette"),
-                          reference=s.get("reference"), parts=s.get("parts"), reason=s.get("reason"))
+                          reference=s.get("reference"), parts=s.get("parts"), reason=s.get("reason"),
+                          build=s.get("build"))
     return out
 
 
@@ -222,8 +229,17 @@ def adapt_node(state: State) -> State:
     model = state.get("planner_model") or FINAL_MODEL
     subject = state.get("subject") or {}
     parts = state.get("parts") or None
+    if _wants_neural(state, subject):
+        step = _neural_step(state, subject)
+        if step:
+            return step
+        subject = {**subject, "build": "parts"}          # the free 3D Spaces failed: build it from parts
+        state = {**state, "subject": subject}
     if state.get("use_form") and (state.get("form") or not state.get("code")):
-        return _form_step(state, subject, parts, model)
+        out = _form_step(state, subject, parts, model)
+        if subject.get("build") == "parts" and (state.get("subject") or {}).get("build") != "parts":
+            out["subject"] = subject
+        return out
     if state.get("detail_now"):
         out = revise(state["prompt"], subject, state["code"], [], state.get("web_facts", ""), model=model, detail=True,
                      parts=parts)
@@ -248,6 +264,45 @@ def adapt_node(state: State) -> State:
             "history": _log(state, step="adapt", mode=mode, attempt=attempt, reference=state.get("reference"),
                             parts=parts,
                             request=state.get("edit_request") if mode == "edit" else None)}
+
+
+MAX_NEURAL_TRIES = 2
+OUTPUTS = str(Path(__file__).resolve().parents[2] / "outputs")
+
+
+def _wants_neural(state: State, subject: dict) -> bool:
+    return bool(state.get("use_neural") and state.get("use_form") and subject.get("build") == "generate"
+                and not state.get("code_edit") and not state.get("detail_now")
+                and state.get("neural_tries", 0) < MAX_NEURAL_TRIES
+                and (state.get("neural") or not state.get("code")))
+
+
+def _neural_step(state: State, subject: dict) -> State | None:
+    """Neural path: image -> 3D mesh on free Hugging Face Spaces (tools/neural.py), then a script that imports it
+    as a clean asset. A rejection makes a new image (other seed, the reviewer's issues in the prompt). Returns
+    None when the Spaces fail (the caller falls back to parts)."""
+    from blendagent.tools import neural
+    tries = state.get("neural_tries", 0)
+    rev = state.get("review") or {}
+    extra = ""
+    if tries and rev.get("issues"):
+        extra = "It must look right: " + "; ".join(rev["issues"][:3])
+    folder = f"{OUTPUTS}/_neural/{re.sub(r'[^a-z0-9]+', '_', (subject.get('english_name') or 'asset').lower())[:40]}" \
+             f"_{int(time.time())}"
+    try:
+        gen = neural.generate(subject.get("english_name") or state["prompt"], subject.get("features"), folder,
+                              seed=tries * 17, extra=extra)
+    except Exception as e:  # noqa: BLE001 - quota / Space down
+        return None if not state.get("neural") else {
+            "neural_tries": MAX_NEURAL_TRIES, "history": _log(state, step="adapt", mode="neural_failed",
+                                                              error=str(e)[:300])}
+    code = neural.asset_code(subject.get("english_name") or "Asset", gen, subject.get("size"))
+    attempt = state.get("attempt", 0) + 1
+    return {"code": code, "neural": gen, "neural_tries": tries + 1, "attempt": attempt, "adapted": True,
+            "detailed": True, "review": None, "stuck": False, "detail_now": False,
+            "history": _log(state, step="adapt", mode="neural", attempt=attempt, model=gen.get("model"),
+                            textured=gen.get("textured"), image=gen.get("image"), prompt=gen.get("prompt"),
+                            seconds=gen.get("seconds"), errors=gen.get("errors"))}
 
 
 DETAIL_PROBLEMS = ["The model was approved. Make it a finished, sellable asset: choose the template options and add the "
@@ -397,7 +452,7 @@ def _outline_object(state: State) -> bool:
     """Is this object defined by its front outline (a glass, a vase, a bottle)? In form mode only when the form
     builds it with a turned part: a chair got an outline from the reviewer once and then failed an outline
     check meant for glasses."""
-    if not (state.get("subject") or {}).get("silhouette"):
+    if not (state.get("subject") or {}).get("silhouette") or state.get("neural"):
         return False
     form = state.get("form")
     if form is None:
@@ -491,9 +546,14 @@ def _can_retry(state: State) -> bool:
     return state["attempt"] < state.get("max_code_attempts", 4)
 
 
+def _neural_spent(state: State) -> bool:
+    """The generated-mesh path used all its tries: deliver the best version instead of switching technique."""
+    return bool(state.get("neural")) and state.get("neural_tries", 0) >= MAX_NEURAL_TRIES
+
+
 def after_validate(state: State) -> str:
     if not (state["result"]["success"] and state["validation"]["ok"]):
-        if not _can_retry(state):
+        if not _can_retry(state) or _neural_spent(state):
             return END
         errors = {i["check"] for i in state["validation"]["issues"] if i["severity"] == "error"}
         if state.get("adapted") and state["result"]["success"] and errors == {"silhouette"}:
@@ -533,7 +593,7 @@ def after_critic(state: State) -> str:
             return "detail"
         return END
     # Only revise when a critic round is left, so the last version is always reviewed.
-    if not _can_retry(state) or not rounds_left:
+    if not _can_retry(state) or not rounds_left or _neural_spent(state):
         return END
     if state.get("adapted"):
         return "adapt"
@@ -639,7 +699,7 @@ def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, 
                  on_event: Callable[[dict], None] | None = None,
                  use_scout: bool | None = None, use_web: bool = True, subject: dict | None = None,
                  beauty: bool = True, use_parts: bool = True, use_form: bool = True,
-                 initial_form: dict | None = None, use_recipes: bool = True) -> dict:
+                 initial_form: dict | None = None, use_recipes: bool = True, use_neural: bool = True) -> dict:
     """Run the agent pipeline; returns the final attempt's execute result plus metadata.
 
     Edit mode (initial_plan + edit_request): the Planner changes the existing plan, then the usual
@@ -654,7 +714,8 @@ def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, 
     state: State = {"prompt": prompt, "model": model, "use_planner": use_planner,
                     "use_critic": use_critic, "use_rag": use_rag, "planner_model": planner_model, "max_code_attempts": max_code_attempts,
                     "max_critic_rounds": max_critic_rounds, "use_scout": use_scout, "use_web": use_web,
-                    "use_parts": use_parts, "use_form": use_form, "use_recipes": use_recipes}
+                    "use_parts": use_parts, "use_form": use_form, "use_recipes": use_recipes,
+                    "use_neural": use_neural}
     if initial_form:                  # edit a form run: the change is made in its form
         state["form"] = initial_form
     if subject:
@@ -694,7 +755,7 @@ def run_pipeline(prompt: str, model: str = DEV_MODEL, use_planner: bool = True, 
         "llm_calls": final.get("llm_calls", 0), "history": final["history"], "timings": timings,
         "subject": final.get("subject"), "reference": final.get("reference"), "adapted": bool(final.get("adapted")),
         "parts": final.get("parts") or [], "form": final.get("form"), "form_notes": final.get("form_notes"),
-        "web_facts": final.get("web_facts"), "ref_images": final.get("ref_images"),
+        "web_facts": final.get("web_facts"), "ref_images": final.get("ref_images"), "neural": final.get("neural"),
     })
     if use_recipes and use_form and result.get("success") and final["validation"].get("ok") and not edit_request:
         try:       # self-growing library: an approved form becomes a recipe for similar requests

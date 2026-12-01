@@ -57,11 +57,15 @@ The request may be in any language (e.g. Turkish: "kadeh" = wine glass, "çay ba
    object carefully (e.g. a Turkish tea glass: [[0, 0.62], [0.15, 0.7], [0.33, 0.58], [0.6, 0.78],
    [0.85, 0.93], [1, 1]] - a small bulb at the bottom, the thin waist in the lower third, widest at the rim).
    For boxy objects (furniture, vehicles, buildings) use null.
+   Also choose "build": "parts" when it can be built from the tested parts / structure templates below
+   (furniture, beds, lamps, trees, glasses, vases, bottles, bowls, buildings, simple machines), or "generate" when
+   its shape is organic, sculpted or irregular and no template fits: animals, characters, figurines, statues,
+   food, shoes, plush toys, fruit, complex creatures. Those are made by an image-to-3D model instead.
 {step2}
 
 Return ONLY JSON:
 {{"english_name": "...", "features": ["..."], "size": [x, y, z], "materials": ["..."],
-"silhouette": [[h, w], ...] or null, {answer_key}, "reason": "one short sentence"}}"""
+"silhouette": [[h, w], ...] or null, "build": "parts" or "generate", {answer_key}, "reason": "one short sentence"}}"""
 
 SCRIPT_STEP = """2. Our library holds TESTED Blender scripts that build these assets:
 {catalog}
@@ -109,7 +113,8 @@ def scout(prompt: str, model: str = FINAL_MODEL, facts: str = "", use_parts: boo
     return {"english_name": str(data.get("english_name") or "").strip(), "parts": picked,
             "features": [str(f) for f in data.get("features") or []][:6],
             "size": size, "materials": [str(m) for m in data.get("materials") or []][:6], "silhouette": sil,
-            "reference": None if use_parts else ref, "reason": str(data.get("reason") or "")[:200]}
+            "reference": None if use_parts else ref, "reason": str(data.get("reason") or "")[:200],
+            "build": "generate" if str(data.get("build") or "").lower().startswith("gen") else "parts"}
 
 
 def _search(query: str, n: int) -> list[dict]:
