@@ -212,7 +212,7 @@ def photo_outline(english_name: str, max_photos: int = 30, timeout: float = 10.0
     if not english_name:
         return None
     folder = REF_DIR / re.sub(r"[^a-z0-9]+", "_", english_name.lower()).strip("_")[:40] / "outline"
-    cache = folder / "outline.json"
+    cache = folder / "outline_v2.json"          # v2: photos only (v1 caches could include drawings)
     if cache.exists():
         data = json.loads(cache.read_text(encoding="utf-8"))
         return data or None
@@ -221,7 +221,10 @@ def photo_outline(english_name: str, max_photos: int = 30, timeout: float = 10.0
     try:
         from ddgs import DDGS
         for q in (f"{english_name} isolated on white background", f"{english_name} product photo white background"):
-            hits += DDGS(timeout=8).images(q, max_results=max_photos // 2) or []
+            try:      # photos only: a drawing / clipart has a stylised outline (one skewed the tea glass waist)
+                hits += DDGS(timeout=8).images(q, max_results=max_photos // 2, type_image="photo") or []
+            except Exception:  # noqa: BLE001 - the filter is not supported by every backend: search without it
+                hits += DDGS(timeout=8).images(q, max_results=max_photos // 2) or []
     except Exception:  # noqa: BLE001 - best effort
         pass
     paths, seen = [], set()
