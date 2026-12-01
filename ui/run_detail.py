@@ -302,11 +302,15 @@ def render(result: dict, key: str = "rd") -> None:
     with tabs[5]:
         script = d / "script.py"
         code = script.read_text(encoding="utf-8") if script.exists() else "# script.py bulunamadı"
-        c1, c2, c3, _ = st.columns([1, 1, 1, 3])
+        c1, c2, c3, c4, _ = st.columns([1, 1, 1, 1, 2])
         c1.download_button("⬇️ script.py", code, file_name=f"{d.name}.py", key=f"{key}_dl_py")
         blend = d / "scene.blend"
         if blend.exists():
             c2.download_button("⬇️ scene.blend", blend.read_bytes(), file_name=f"{d.name}.blend", key=f"{key}_dl_bl")
+        glb = d / "asset.glb"
+        if glb.exists():
+            c4.download_button("⬇️ asset.glb", glb.read_bytes(), file_name=f"{d.name}.glb", key=f"{key}_dl_glb",
+                               help="Oyun motorları (Unity, Unreal, Godot) ve web için")
         clean = {k: v for k, v in result.items() if not k.startswith("_")}
         c3.download_button("⬇️ result.json", json.dumps(clean, indent=2), file_name=f"{d.name}.json", key=f"{key}_dl_js")
         st.code(code, language="python", line_numbers=True)

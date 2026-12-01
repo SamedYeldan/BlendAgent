@@ -202,6 +202,33 @@ def render_views(out_dir, bounds, resolution):
     return paths
 
 
+def export_glb(path):
+    """Game-engine ready GLB of the asset. glTF only carries image textures, so procedural detail (grain / weave /
+    bump noise) is replaced by the material's plain colour first; image textures and normal maps are kept. Runs
+    after the .blend is saved, so the .blend keeps the procedural materials."""
+    for mat in bpy.data.materials:
+        if not mat.use_nodes or not mat.node_tree:
+            continue
+        b = mat.node_tree.nodes.get("Principled BSDF")
+        if b is None:
+            continue
+        keep = {"Base Color": ("TEX_IMAGE",), "Normal": ("NORMAL_MAP",), "Roughness": ("TEX_IMAGE", "SEPARATE_COLOR"),
+                "Metallic": ("TEX_IMAGE", "SEPARATE_COLOR")}
+        for key, ok in keep.items():
+            inp = b.inputs.get(key)
+            if inp is None or not inp.is_linked:
+                continue
+            if all(link.from_node.type in ok for link in inp.links):
+                continue
+            for link in list(inp.links):
+                mat.node_tree.links.remove(link)
+            if key == "Base Color":
+                inp.default_value = (*mat.diffuse_color[:3], 1.0)
+    bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=False, export_apply=True,
+                              export_yup=True)
+    return path
+
+
 def main():
     args = parse_args()
     os.makedirs(args.out, exist_ok=True)
@@ -263,6 +290,12 @@ def main():
             result["beauty_engine"] = engine
         except Exception:
             result["beauty_error"] = traceback.format_exc(limit=5)
+
+    if result["success"] and result.get("objects"):
+        try:
+            result["glb_path"] = export_glb(os.path.join(args.out, "asset.glb"))
+        except Exception:
+            result["glb_error"] = traceback.format_exc(limit=3)
 
     with open(os.path.join(args.out, "result.json"), "w", encoding="utf-8") as f:
         json.dump(result, f, indent=2)
