@@ -28,7 +28,25 @@ from blendagent.llm import FINAL_MODEL, chat
 
 _ON_PARAMS = {"objs", "obj", "target"}               # first parameter = objects acted on ("on" in the form)
 _GROUPING = ("array_", "along_", "scatter", "mirror_")
-TEMPLATES = ["make_chair_frame", "make_table_frame", "make_cabinet"]
+_UNPAINTED = ("make_chair_frame", "make_table_frame", "make_cabinet")   # templates without default materials
+
+
+def templates() -> list[str]:
+    """Every structure template (parts/templates.py)."""
+    return [n for n, p in parts_lib.catalog().items() if p["category"] == "templates"]
+
+
+def matching_templates(subject: dict | None) -> list[str]:
+    """Templates whose TAGS name the object (e.g. 'armchair' -> make_sofa), so the LLM sees the full text of the
+    ones that fit without every template filling the prompt."""
+    text = " " + re.sub(r"[^a-z ]+", " ", " ".join([str((subject or {}).get("english_name") or "")]
+                                                   + list((subject or {}).get("features") or [])).lower()) + " "
+    out = []
+    for n in templates():
+        tags = [t.strip() for t in parts_lib.catalog()[n]["tags"].lower().split(",")]
+        if any(t and t not in ("furniture", "template") and f" {t} " in text for t in tags):
+            out.append(n)
+    return out or list(_UNPAINTED)       # nothing named: the furniture skeletons, as before (e.g. a stool, a bench)
 
 
 def _var(i: int, call: dict) -> str:
@@ -116,7 +134,11 @@ def compile_form(form: dict, english_name: str, subject: dict | None = None) -> 
         argtxt = ", ".join(f"{k}={x!r}" for k, x in args.items())
         if params and params[0] in _ON_PARAMS:
             targets = [ids[t] for t in (call.get("on") or []) if t in ids] or ["_all"]
-            lines.append(f"{v} = {fn}(_flat([{', '.join(targets)}]){', ' + argtxt if argtxt else ''})")
+            objs = f"_flat([{', '.join(targets)}])"
+            sel = re.sub(r"[^A-Za-z0-9_| ]", "", str(call.get("select") or "")).strip("| ")
+            if sel:                                     # only the parts whose name contains one of the words
+                objs = f"_pick({objs}, {sel!r})"
+            lines.append(f"{v} = {fn}({objs}{', ' + argtxt if argtxt else ''})")
             if fn.startswith(_GROUPING):
                 lines.append(f"_all.append({v})")
         else:
@@ -124,7 +146,9 @@ def compile_form(form: dict, english_name: str, subject: dict | None = None) -> 
             lines.append(f"{v} = {fn}({nm!r}{', ' + argtxt if argtxt else ''})")
             lines.append(f"_all.append({v})")
         ids[str(call.get("id") or v)] = v
-    if not any(str(c.get("fn", "")).startswith("mat_") for c in form.get("calls") or [] if isinstance(c, dict)):
+    used = [str(c.get("fn", "")) for c in form.get("calls") or [] if isinstance(c, dict)]
+    if not any(f.startswith("mat_") for f in used) and not any(cat.get(f, {}).get("category") == "templates"
+                                                               and f not in _UNPAINTED for f in used):
         notes.append("no material was given: every part needs a mat_* entry")
     if form.get("script"):
         lines += ["", "# --- extra lines from the form ---", str(form["script"]).strip(), ""]
@@ -168,16 +192,18 @@ def _subject_text(prompt: str, subject: dict, facts: str = "") -> str:
 
 FORM_RULES = """Do NOT write code. Fill in a FORM: a list of calls to the tested part functions below; the system
 writes the code, builds it in Blender and checks it. Rules:
-- If a structure template fits (make_chair_frame, make_table_frame, make_cabinet), use ONE template call. Start from
-  its default values and set only what this object needs (style options that make its defining features, sizes).
-  Read what each size means (seat only vs overall width, TOTAL height vs height above the seat).
+- If a structure template fits (chair, table, cabinet / shelf, sofa / armchair, bed, lamp, tree), use ONE template
+  call. Start from its default values and set only what this object needs (style options that make its defining
+  features, sizes). Read what each size means (seat only vs overall width, TOTAL height vs height above the seat).
 - Turned objects (glass, cup, vase, bottle, bowl, lamp base): make_vessel / make_turned_solid / make_stemmed_vessel /
   make_bottle with height and wall. Things it comes with (a saucer = make_plate, a lid = make_lid) as separate calls,
   only when the request implies them, then {"fn": "place_on", "on": ["glass"], "support": "saucer"}.
 - Several parts that you build yourself: give "location": [x, y, z] in args (front faces -Y, the object stands on
   z = 0) and use place_on / settle so nothing floats; mirror_copy / array_* repeat parts ("on" = ids).
 - Every object needs a material: {"fn": "mat_wood", "on": ["chair"], "args": {"species": "pine"}} (mat_fabric,
-  mat_metal, mat_glass, mat_ceramic, mat_plastic, mat_stone, mat_plant).
+  mat_metal, mat_glass, mat_ceramic, mat_plastic, mat_stone, mat_plant, mat_light). "select" limits it to the
+  parts whose name contains one of the words: {"fn": "mat_metal", "on": ["sofa"], "select": "Leg", "args": {...}}.
+  Sofa / bed / lamp / tree templates already have fitting default materials: add one only to change a colour.
 - Give every object call a short "id". Options must be one of the listed values; sizes in metres within the
   plausible ranges.
 - Only when NO template / part combination can make the object, add "script": a few Python lines that call the
@@ -185,16 +211,16 @@ writes the code, builds it in Blender and checks it. Rules:
 Return ONLY JSON: {"calls": [...], "script": null, "why": "one short sentence"}"""
 
 
-def _names(parts: list[str] | None, form: dict | None = None) -> list[str]:
+def _names(parts: list[str] | None, form: dict | None = None, subject: dict | None = None) -> list[str]:
     used = [c.get("fn") for c in (form or {}).get("calls") or [] if isinstance(c, dict)]
-    base = list(parts or []) + used + TEMPLATES + ["place_on", "settle"]
+    base = matching_templates(subject) + list(parts or []) + used + ["place_on", "settle"]
     return list(dict.fromkeys(n for n in base if n in parts_lib.catalog()))
 
 
 def fill_form(prompt: str, subject: dict, parts: list[str], facts: str = "", model: str = FINAL_MODEL) -> dict:
     """First form. Returns {form, code, notes, llm_calls}."""
     text = (_subject_text(prompt, subject, facts) + "\n\n" + FORM_RULES + "\n\nParts you can use:\n"
-            + parts_lib.catalog_text(_names(parts), with_examples=True))
+            + parts_lib.catalog_text(_names(parts, None, subject), with_examples=True))
     reply = chat([{"role": "system", "content": "You design 3D assets for Blender by filling in a form of tested "
                                                 "parts. Answer with JSON only."},
                   {"role": "user", "content": text}], model=model, max_tokens=4000)
@@ -217,7 +243,7 @@ def revise_form(prompt: str, subject: dict, form: dict, problems: list[str], par
     if notes:
         ask += "\nThe system also corrected / ignored these entries of your form:\n- " + "\n- ".join(notes[:10])
     text = (_subject_text(prompt, subject, facts) + "\n\nCURRENT FORM:\n" + json.dumps(form, indent=1) + "\n\n" + ask
-            + "\n\n" + FORM_RULES + "\n\nParts you can use:\n" + parts_lib.catalog_text(_names(parts, form)))
+            + "\n\n" + FORM_RULES + "\n\nParts you can use:\n" + parts_lib.catalog_text(_names(parts, form, subject)))
     reply = chat([{"role": "system", "content": "You design 3D assets for Blender by filling in a form of tested "
                                                 "parts. Answer with JSON only."},
                   {"role": "user", "content": text}], model=model, max_tokens=4000)

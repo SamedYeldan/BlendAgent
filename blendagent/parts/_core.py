@@ -225,6 +225,12 @@ def join(objs, name):
     return obj
 
 
+def _pick(objs, pattern):
+    """The objects whose name contains one of the |-separated words (case-insensitive), e.g. "Leg|Foot"."""
+    words = [w.strip().lower() for w in str(pattern).split("|") if w.strip()]
+    return [o for o in _flat(objs) if any(w in o.name.lower() for w in words)]
+
+
 def _world_bounds(objs):
     bpy.context.view_layer.update()
     pts = [o.matrix_world @ Vector(c) for o in _flat(objs) if o.type == "MESH" for c in o.bound_box]

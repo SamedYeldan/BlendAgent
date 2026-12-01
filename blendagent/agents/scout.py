@@ -313,7 +313,8 @@ Write it like this:
 3. Materials with mat_wood / mat_fabric / mat_metal / mat_glass / mat_ceramic / mat_plastic / mat_stone / mat_plant.
 4. Last line: asset("<EnglishName>", [every part]) - one Empty root at (0, 0, 0); the object stands on z = 0,
    front faces -Y, real-world size, nothing floating.
-When a structure template fits (make_chair_frame, make_table_frame, make_cabinet), build the object with it and
+When a structure template fits (make_chair_frame, make_table_frame, make_cabinet, make_sofa, make_bed, make_lamp,
+make_tree), build the object with it and
 choose its options to match the defining features; read what each size parameter means (seat only vs overall,
 total height vs height above the seat).
 Parts you can use (signature, what it does, a tested example call):

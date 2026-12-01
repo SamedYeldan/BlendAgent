@@ -24,7 +24,7 @@ PARTS_DIR = Path(__file__).resolve().parent
 
 CATEGORIES = {
     "lathe_profiles": "Turned profiles (vessels, glasses, bottles, bowls, plates, lids, turned solids)",
-    "templates": "Structure templates (whole chair / table / cabinet skeletons with correct joinery: prefer these)",
+    "templates": "Structure templates (whole chair / table / cabinet / sofa / bed / lamp / tree with correct structure: prefer these)",
     "furniture": "Furniture parts (legs, rails, slabs, drawers, doors, handles, knobs, chair backs)",
     "soft": "Soft bodies (cushions, pillows, bolsters, upholstered arms, curtains)",
     "organic": "Organic (trunks and branches, leaf clusters, leaves, rocks, blob bodies)",

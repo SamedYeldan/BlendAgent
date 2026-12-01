@@ -128,3 +128,23 @@ def mat_plant(objs, kind="leaf", color=None):
                "moss": ((0.2, 0.32, 0.1), 0.95, "fabric"), "grass": ((0.2, 0.45, 0.12), 0.6, None)}
     c, rough, k = presets.get(kind, presets["leaf"])
     return paint(objs, f"Plant_{kind}_{color}", color or c, rough, kind=k)
+
+
+def mat_light(objs, color=(1.0, 0.86, 0.62), strength=8.0):
+    """Glowing material (emission): light bulbs, lamp panels, screens, LEDs, lanterns, candle flames, neon.
+    TAGS: material, light, emission, glow, bulb, lamp, screen, led, neon
+    RANGES: strength 0.5-50
+    EXAMPLE:
+        b = make_turned_solid("Bulb", outline=[[0, 0.4], [0.5, 1], [1, 0.3]], height=0.1, max_radius=0.03)
+        mat_light(b)
+    """
+    mat = paint(objs, f"Light_{color}_{strength}", color, 0.4)
+    if mat:
+        b = mat.node_tree.nodes.get("Principled BSDF")
+        for key in ("Emission Color", "Emission"):
+            if key in b.inputs:
+                b.inputs[key].default_value = (*color[:3], 1.0)
+                break
+        if "Emission Strength" in b.inputs:
+            b.inputs["Emission Strength"].default_value = strength
+    return mat
