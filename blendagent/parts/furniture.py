@@ -9,6 +9,7 @@ def make_turned_leg(name, height=0.45, radius=0.02, location=(0, 0, 0), beads=2,
     """Lathe-turned furniture leg (chair, table, stool, bench, bed, cabinet): round column at the top, decorative
     beads and coves, tapering to a small foot. beads: 0-3 decorative rings. Stands on location (bottom of leg).
     TAGS: leg, turned leg, spindle, furniture, chair, table, stool, lathe, wood
+    RANGES: height 0.08-1.2, radius 0.008-0.06, beads 0-3, foot_ratio 0.4-1.0
     EXAMPLE:
         legs = [make_turned_leg(f"Leg_{i}", 0.45, 0.022, (x, 0, 0), beads=i) for i, x in enumerate((-0.15, 0, 0.15))]
         mat_wood(legs, "walnut")
@@ -27,6 +28,7 @@ def make_square_leg(name, height=0.72, top_size=0.045, bottom_size=0.03, locatio
     """Square leg that tapers towards the floor (modern / mid-century tables, desks, cabinets, beds).
     top_size / bottom_size: side length at the top and the foot.
     TAGS: leg, square leg, tapered leg, table, desk, cabinet, furniture, wood
+    RANGES: height 0.05-1.2, top_size 0.015-0.12, bottom_size 0.01-0.12
     EXAMPLE:
         l = make_square_leg("Leg", 0.72, 0.05, 0.03)
         mat_wood(l, "oak")
@@ -67,6 +69,8 @@ def make_slab(name, size=(1.2, 0.7, 0.03), location=(0, 0, 0), corner_radius=0.0
     cabinet top, lid. size = (width x, depth y, thickness z); location = centre of its BOTTOM face.
     shape: "rect" (corner_radius rounds the corners), "round" (disc, diameter = width), "oval".
     TAGS: slab, table top, seat, shelf, board, top, counter, bench, round table, furniture
+    RANGES: corner_radius 0.0-0.5, edge_bevel 0.0-0.03
+    OPTIONS: shape=rect|round|oval
     EXAMPLE:
         top = make_slab("Top", (1.2, 0.7, 0.035), (0, 0, 0), corner_radius=0.05)
         mat_wood(top, "oak")
@@ -88,6 +92,8 @@ def make_drawer(name, width=0.4, height=0.15, depth=0.4, location=(0, 0, 0), han
     ("knob", "bar" or None). location = bottom centre of the FRONT face (front faces -Y). Returns [front, box,
     handle].
     TAGS: drawer, cabinet, dresser, nightstand, desk, chest of drawers, furniture, front, handle
+    RANGES: width 0.15-1.5, height 0.06-0.5, depth 0.2-0.8
+    OPTIONS: handle=knob|bar|none
     EXAMPLE:
         parts = make_drawer("Drawer", 0.45, 0.16, 0.4, handle="bar")
         mat_wood(parts[:2], "cherry")
@@ -114,6 +120,8 @@ def make_panel_door(name, width=0.45, height=0.7, location=(0, 0, 0), thickness=
     For cabinets, wardrobes, cupboards, sideboards, room doors (height ~2.0). location = bottom centre of the
     front face (front faces -Y); the hinge is not modelled. Returns [frame, panel, handle].
     TAGS: door, cabinet door, wardrobe, cupboard, shaker, panel, frame, glass door, furniture
+    RANGES: width 0.2-1.2, height 0.25-2.4, thickness 0.012-0.06, frame 0.03-0.15
+    OPTIONS: handle=bar|knob|none
     EXAMPLE:
         parts = make_panel_door("Door", 0.45, 0.7)
         mat_wood(parts[0:2], painted=(0.32, 0.42, 0.38))
@@ -179,6 +187,8 @@ def make_spindle_back(name, width=0.42, height=0.45, location=(0, 0, 0), spindle
     or a wide curved back panel (style "panel"), or horizontal slats ("ladder"). location = bottom centre of the
     back, i.e. on the seat's back edge; the top rail curves backwards (+Y) by `curve`. Returns a list.
     TAGS: chair back, backrest, spindle, ladder back, slats, bench, chair, windsor, furniture
+    RANGES: width 0.25-1.6, height 0.15-0.8, spindles 2-14, curve 0.0-0.08
+    OPTIONS: style=spindle|panel|ladder
     EXAMPLE:
         parts = make_spindle_back("Back", 0.42, 0.45, spindles=5)
         mat_wood(parts, "oak")

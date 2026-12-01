@@ -41,6 +41,7 @@ def run_edit(source: str, request: str, no_critic: bool = False, on_event=None) 
     result = run_pipeline(base["prompt"], use_critic=not no_critic, initial_plan=base.get("plan"),
                           initial_code=base["_script"] if code_edit else None, subject=base.get("subject"),
                           edit_request=request, initial_renders=base.get("renders"), on_event=on_event,
+                          initial_form=base.get("form"),
                           **({"model": base["model"]} if base.get("model") else {}),
                           **({"planner_model": base["planner_model"]} if base.get("planner_model") else {}))
     result.update(parent=base["_path"], version=base.get("version", 1) + 1,

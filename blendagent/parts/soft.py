@@ -24,6 +24,7 @@ def make_cushion(name, size=(0.55, 0.55, 0.14), location=(0, 0, 0), puff=0.25, p
     piping=True adds a piped seam around the top edge. Back cushion: build it flat, then tilt the object
     (rotation_euler x) to lean it against the back.
     TAGS: cushion, seat cushion, back cushion, sofa, armchair, mattress, pad, ottoman, upholstery, soft
+    RANGES: puff 0.0-0.5, roundness 0.05-0.45
     EXAMPLE:
         c = make_cushion("Seat_Cushion", (0.6, 0.6, 0.15))
         mat_fabric(c, (0.42, 0.45, 0.5), "linen")
@@ -56,6 +57,7 @@ def make_throw_pillow(name, size=0.45, thickness=0.15, location=(0, 0, 0), pinch
     pillow (bed pillow: size 0.5-0.7, rectangular look by scaling the object in x). upright=True stands it up,
     leaning back (+Y) as on a sofa. location = bottom centre.
     TAGS: pillow, throw pillow, cushion, bed pillow, decorative, sofa, bed, soft, fabric
+    RANGES: size 0.25-0.8, thickness 0.06-0.3, pinch 0.2-0.9
     EXAMPLE:
         p = make_throw_pillow("Pillow", 0.45, 0.16)
         mat_fabric(p, (0.75, 0.55, 0.3), "velvet")
@@ -96,6 +98,8 @@ def make_bolster(name, length=0.5, radius=0.09, location=(0, 0, 0), axis="X"):
     """Round bolster / roll pillow with gathered ends, lying along `axis` ("X" or "Y"): neck rolls, sofa arm
     rolls, rolled towels, sausage pillows. location = bottom centre.
     TAGS: bolster, roll, neck roll, round pillow, sofa arm, soft, fabric, cylinder
+    RANGES: length 0.15-2.0, radius 0.03-0.25
+    OPTIONS: axis=X|Y
     EXAMPLE:
         b = make_bolster("Bolster", 0.5, 0.09)
         mat_fabric(b, (0.8, 0.78, 0.7), "linen")
@@ -113,6 +117,7 @@ def make_upholstered_arm(name, length=0.85, width=0.22, height=0.6, location=(0,
     """Upholstered sofa / armchair arm running along Y: padded block with a rolled (round) top, or a straight
     track arm (roll=False). location = bottom centre. Returns [body, roll].
     TAGS: sofa arm, armrest, armchair, upholstered, rolled arm, padded, sofa, couch, soft
+    RANGES: length 0.4-1.2, width 0.08-0.4, height 0.3-0.9
     EXAMPLE:
         parts = make_upholstered_arm("Arm", 0.85, 0.22, 0.62)
         mat_fabric(parts, (0.3, 0.33, 0.38), "linen")
@@ -131,6 +136,7 @@ def make_curtain(name, width=1.4, height=2.4, location=(0, 0, 0), folds=7, depth
     (rod=True). Hangs in the XZ plane facing -Y; location = bottom centre of the hem. Also: shower curtain,
     stage curtain, tent flap, banner (folds=2, depth=0.01). Returns [panel, rod].
     TAGS: curtain, drape, cloth, fabric, folds, window, rod, banner, textile, soft
+    RANGES: width 0.3-4.0, height 0.5-3.5, folds 1-20, depth 0.0-0.2
     EXAMPLE:
         parts = make_curtain("Curtain", 1.2, 2.2)
         mat_fabric(parts[0], (0.7, 0.62, 0.5), "linen")

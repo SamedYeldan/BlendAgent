@@ -44,6 +44,7 @@ def make_vessel(name, outline=((0, 0.8), (0.5, 0.9), (1, 1)), height=0.1, max_ra
     [[0, 0.7], [1, 1]], a vase body [[0, 0.5], [0.35, 1], [0.75, 0.45], [1, 0.6]].
     max_radius: radius at the widest point (m). wall: wall thickness. Thick base, rounded rim lip.
     TAGS: glass, cup, tumbler, jar, vase, pot, beaker, vessel, hollow, lathe, outline, silhouette
+    RANGES: height 0.02-1.5, max_radius 0.01-0.6, wall 0.0008-0.03, base_thickness 0.001-0.05
     EXAMPLE:
         g = make_vessel("Beer_Glass", outline=[[0, 0.62], [0.1, 0.66], [0.55, 0.92], [0.8, 1], [1, 0.9]],
                         height=0.17, max_radius=0.042, wall=0.002, base_thickness=0.01)
@@ -59,6 +60,7 @@ def make_turned_solid(name, outline=((0, 1), (0.3, 0.5), (0.7, 0.6), (1, 0.2)), 
     bottle stopper). outline: [relative height 0..1, width fraction of the widest point], bottom to top;
     the top is closed on the axis.
     TAGS: solid, lathe, turned, finial, lamp base, pedestal, chess piece, baluster, outline, silhouette
+    RANGES: height 0.01-2.5, max_radius 0.005-0.8
     EXAMPLE:
         s = make_turned_solid("Finial", outline=[[0, 1], [0.08, 1], [0.15, 0.55], [0.45, 0.4], [0.6, 0.75],
                               [0.8, 0.45], [1, 0.08]], height=0.25, max_radius=0.06)
@@ -74,6 +76,7 @@ def make_stemmed_vessel(name, height=0.21, bowl_radius=0.043, bowl_height=0.11, 
     flute: tall bowl_height + small bowl_radius; cocktail coupe: low bowl_height + rim_ratio 1).
     rim_ratio: rim radius / widest bowl radius (< 1 = tulip that narrows at the top).
     TAGS: wine glass, goblet, chalice, flute, stem, foot, bowl, glass, lathe, hollow
+    RANGES: height 0.08-0.35, bowl_radius 0.02-0.08, bowl_height 0.04-0.2, rim_ratio 0.5-1.1, stem_radius 0.002-0.012, foot_radius 0.02-0.06, wall 0.0008-0.004
     EXAMPLE:
         g = make_stemmed_vessel("Wine_Glass")
         mat_glass(g)
@@ -93,6 +96,7 @@ def make_bottle(name, height=0.28, radius=0.036, shoulder_at=0.6, neck_radius=0.
     """Hollow bottle: straight body, rounded shoulder, neck and a lip ring at the mouth (wine / beer / oil /
     water bottle, flask, carafe with a wide neck).
     TAGS: bottle, flask, carafe, neck, shoulder, glass, lathe, hollow
+    RANGES: height 0.08-0.6, radius 0.015-0.15, shoulder_at 0.3-0.85, neck_radius 0.006-0.05, neck_at 0.5-0.95, wall 0.001-0.008
     EXAMPLE:
         b = make_bottle("Bottle")
         mat_glass(b, tint=(0.25, 0.45, 0.25))
@@ -107,6 +111,7 @@ def make_bottle(name, height=0.28, radius=0.036, shoulder_at=0.6, neck_radius=0.
 def make_bowl(name, radius=0.08, depth=0.065, foot_radius=0.035, foot_height=0.008, wall=0.004, location=(0, 0, 0)):
     """Hollow bowl on a small foot ring (soup / salad / fruit bowl, basin, mortar, planter dish).
     TAGS: bowl, basin, dish, planter, ceramic, foot, lathe, hollow
+    RANGES: radius 0.03-0.4, depth 0.02-0.3, foot_radius 0.01-0.25, foot_height 0.0-0.05, wall 0.002-0.02
     EXAMPLE:
         b = make_bowl("Bowl")
         mat_ceramic(b, (0.85, 0.8, 0.72))
@@ -120,6 +125,7 @@ def make_plate(name, radius=0.1, depth=0.016, well_radius=0.055, thickness=0.004
     """Plate or saucer: flat well in the middle, raised sloping rim (dinner plate, saucer: radius 0.06-0.07,
     tray, dish).
     TAGS: plate, saucer, dish, tray, ceramic, lathe, tableware
+    RANGES: radius 0.04-0.25, depth 0.005-0.05, well_radius 0.015-0.2, thickness 0.002-0.012
     EXAMPLE:
         p = make_plate("Saucer", radius=0.065, depth=0.012, well_radius=0.025)
         mat_ceramic(p)
@@ -132,6 +138,7 @@ def make_plate(name, radius=0.1, depth=0.016, well_radius=0.055, thickness=0.004
 def make_lid(name, radius=0.06, height=0.025, knob_radius=0.012, location=(0, 0, 0)):
     """Domed lid with a knob on top (pot, kettle, jar, sugar bowl, teapot lid). location = where the lid sits.
     TAGS: lid, cover, knob, pot, kettle, jar, dome, lathe
+    RANGES: radius 0.02-0.25, height 0.005-0.1, knob_radius 0.004-0.04
     EXAMPLE:
         l = make_lid("Lid")
         mat_metal(l, "steel")

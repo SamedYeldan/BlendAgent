@@ -36,6 +36,8 @@ def make_chair_frame(name, seat_width=0.44, seat_depth=0.44, seat_height=0.46, b
     seat: "slab" (solid board), "planks" (boards side by side), "cushion" (board + upholstered cushion).
     Returns a flat list; parts are named <name>_Front_Leg_L, <name>_Back_Leg_R, <name>_Seat, <name>_Back_Slat_0 ...
     TAGS: chair, dining chair, kitchen chair, cafe chair, wooden chair, bar chair, seat, backrest, furniture, template
+    RANGES: seat_width 0.36-0.56, seat_depth 0.36-0.56, seat_height 0.38-0.82, back_height 0.7-1.15, leg_size 0.025-0.06, rake 0-15, back_count 2-9, back_rail_height 0.08-0.3
+    OPTIONS: leg=square|tapered|turned|round; back=slats|spindles|ladder|panel|cushion; stretchers=box|H|front|none; seat=slab|planks|cushion
     EXAMPLE:
         parts = make_chair_frame("Chair", back="slats", back_count=4, stretchers="box", seat="planks")
         mat_wood(parts, "pine")
@@ -144,6 +146,8 @@ def make_table_frame(name, width=1.2, depth=0.75, height=0.75, location=(0, 0, 0
     x 0.45). top: "rect", "round" (diameter = width), "oval". leg: "square", "tapered", "turned", "round",
     "pedestal". stretchers: "none", "box", "H". Returns a flat list (<name>_Top, <name>_Leg_*, <name>_Apron_* ...).
     TAGS: table, dining table, desk, coffee table, side table, console, bench, pedestal, furniture, template
+    RANGES: width 0.35-3.0, depth 0.3-1.4, height 0.3-1.1, leg_size 0.03-0.12, leg_inset 0.0-0.2, top_thickness 0.015-0.08, corner_radius 0.0-0.3
+    OPTIONS: top=rect|round|oval; leg=square|tapered|turned|round|pedestal; stretchers=none|box|H
     EXAMPLE:
         parts = make_table_frame("Table", 1.4, 0.8, 0.75, leg="tapered", stretchers="none")
         mat_wood(parts, "walnut")
@@ -205,6 +209,8 @@ def make_cabinet(name, width=0.8, depth=0.45, height=0.9, location=(0, 0, 0), fr
     Returns a flat list (<name>_Side_L, <name>_Top, <name>_Door_*, <name>_Drawer_* ...).
     TAGS: cabinet, cupboard, dresser, nightstand, wardrobe, bookcase, shelf, sideboard, chest of drawers, TV unit,
     furniture, template
+    RANGES: width 0.3-3.0, depth 0.25-0.8, height 0.3-2.4, rows 1-8, shelves 0-8, thickness 0.012-0.03
+    OPTIONS: fronts=doors|drawers|drawer_doors|open|glass; base=plinth|legs|none; handle=bar|knob|none
     EXAMPLE:
         parts = make_cabinet("Dresser", 1.0, 0.5, 0.85, fronts="drawers", rows=4, base="legs")
         mat_wood(parts, "oak")

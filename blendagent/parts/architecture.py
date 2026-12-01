@@ -9,6 +9,8 @@ def make_column(name, height=2.6, radius=0.16, location=(0, 0, 0), style="doric"
     "square" (square pillar). flutes = number of vertical grooves on a round shaft (classical: 16-24).
     Returns [plinth, base, shaft, capital].
     TAGS: column, pillar, post, classical, greek, roman, temple, porch, architecture, doric, fluted
+    RANGES: height 0.5-12, radius 0.04-1.5, flutes 0-32
+    OPTIONS: style=doric|plain|square
     EXAMPLE:
         a = make_column("Column_A", 2.4, 0.15, (-0.5, 0, 0), flutes=18)
         b = make_column("Column_B", 2.4, 0.15, (0.5, 0, 0), style="plain")
@@ -58,6 +60,7 @@ def make_arch(name, width=1.2, height=2.2, depth=0.4, thickness=0.25, location=(
     (to the top of the opening). Doorways, gates, bridges (wide + low), arcades (repeat with array_linear),
     garden arches, fireplaces. Stands in the XZ plane, `depth` thick along Y. Returns [arch, keystone].
     TAGS: arch, archway, doorway, gate, bridge, arcade, stone, roman, architecture, opening
+    RANGES: width 0.3-12, height 0.4-15, depth 0.05-3, thickness 0.05-2
     EXAMPLE:
         parts = make_arch("Arch", 1.2, 2.2, 0.4, 0.3)
         mat_stone(parts, "sandstone")
@@ -85,6 +88,8 @@ def make_gable_roof(name, width=4.0, depth=5.0, location=(0, 0, 2.5), pitch=35, 
     by `overhang`. ridge "Y": the ridge runs along Y (slopes face +-X); "X": slopes face +-Y. Houses, sheds,
     kiosks, bird houses (small sizes), well roofs, dog houses. Returns [slope_left, slope_right, ridge_cap].
     TAGS: roof, gable, pitched roof, shingles, tiles, house, shed, cabin, hut, architecture
+    RANGES: width 0.3-20, depth 0.3-30, pitch 10-60, overhang 0.0-1.5, thickness 0.02-0.4
+    OPTIONS: ridge=X|Y
     EXAMPLE:
         walls = box("Walls", (3.0, 3.6, 2.4), (0, 0, 1.2), bevel=0.02)
         roof = make_gable_roof("Roof", 3.0, 3.6, (0, 0, 2.4), pitch=38)
@@ -129,6 +134,7 @@ def make_window(name, width=1.0, height=1.2, location=(0, 0, 0.9), depth=0.1, fr
     put the window in the hole). Also: cabinet glass doors, greenhouse panels, shop windows (cols 3-4).
     Returns [frame, bars, glass, sill].
     TAGS: window, frame, glass, pane, mullion, sill, house, wall, architecture
+    RANGES: width 0.2-4, height 0.2-4, depth 0.03-0.4, frame 0.02-0.2, cols 1-8, rows 1-8
     EXAMPLE:
         parts = make_window("Window", 1.0, 1.2, (0, 0, 0.04))
         mat_wood(parts[0:2] + parts[3:], painted=(0.92, 0.92, 0.9))
@@ -160,6 +166,8 @@ def make_stairs(name, width=1.0, steps=8, rise=0.18, run=0.28, location=(0, 0, 0
     style "solid" (stone / concrete block steps with overhanging treads), "open" (wooden treads on two side
     stringers: loft stairs, garden steps, ladders with big steps). Returns [body, treads].
     TAGS: stairs, staircase, steps, treads, stringer, house, porch, architecture
+    RANGES: width 0.4-4, steps 1-30, rise 0.1-0.25, run 0.2-0.4, nosing 0.0-0.05
+    OPTIONS: style=solid|open
     EXAMPLE:
         parts = make_stairs("Stairs", 1.0, 6)
         mat_stone(parts[0], "concrete")
@@ -199,6 +207,8 @@ def make_railing(name, length=2.0, height=0.9, location=(0, 0, 0), direction=(1,
     wooden), "metal" (thin iron bars and round rails: balconies, bridges, garden fences).
     Returns [posts, rails, balusters] (three mesh objects).
     TAGS: railing, balustrade, baluster, fence, banister, balcony, porch, bridge, handrail, architecture
+    RANGES: length 0.3-30, height 0.3-1.4, spacing 0.06-0.3, post_every 0.5-4
+    OPTIONS: style=turned|square|metal
     EXAMPLE:
         parts = make_railing("Railing", 2.0, 0.9)
         mat_wood(parts, painted=(0.95, 0.95, 0.93))

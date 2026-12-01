@@ -10,6 +10,7 @@ def make_trunk(name, height=3.0, radius=0.16, location=(0, 0, 0), branches=4, se
     Returns [trunk, branch...]; every object has a "tip" property = world (x, y, z) of its end, e.g. to put
     make_leaf_cluster(...) on each tip.
     TAGS: tree, trunk, branch, bark, wood, plant, organic, nature, dead tree, forest
+    RANGES: height 0.2-20, radius 0.01-1.5, branches 0-12, bend 0.0-0.4, branch_length 0.05-8
     EXAMPLE:
         parts = make_trunk("Tree", 2.6, 0.13, branches=4, seed=3)
         mat_plant(parts, "bark")
@@ -67,6 +68,8 @@ def make_leaf_cluster(name, radius=0.8, location=(0, 0, 1.5), count=120, leaf_si
     standing on the floor (leaves below z = 0 are laid flat on it). core=True fills the inside with a lumpy
     foliage mass so the clump reads as dense (False: airy, see-through). One mesh object.
     TAGS: leaves, foliage, crown, bush, shrub, hedge, tree, plant, organic, nature, canopy
+    RANGES: radius 0.05-4, count 10-600, leaf_size 0.01-0.5, squash 0.3-1.5
+    OPTIONS: kind=broad|needle
     EXAMPLE:
         l = make_leaf_cluster("Bush", 0.5, (0, 0, 0.36), count=160, leaf_size=0.09, seed=2, ground=True)
         mat_plant(l, "leaf")
@@ -108,6 +111,8 @@ def make_leaf(name, length=0.14, width=0.06, location=(0, 0, 0), direction=(0, 1
     lily pad: kind "round", palm frond leaflets: kind "long", petals: kind "petal"). location = where the leaf
     starts (its stem end); it grows along `direction`.
     TAGS: leaf, petal, plant, houseplant, flower, frond, foliage, organic
+    RANGES: length 0.02-1.5, width 0.005-0.8, curl -0.6-0.6
+    OPTIONS: kind=oval|round|long|petal
     EXAMPLE:
         leaves = [make_leaf(f"Leaf_{i}", 0.16, 0.07, (0, 0, 0), (math.cos(a), math.sin(a), 0.5))
                   for i, a in enumerate([k * math.pi / 3 for k in range(6)])]
@@ -142,6 +147,7 @@ def make_rock(name, size=(0.6, 0.5, 0.4), location=(0, 0, 0), seed=0, roughness=
     """Natural rock / boulder / stone with an irregular surface and a flat-ish base so it sits on the ground.
     Small stones (size ~0.1), boulders (1-2 m), cliff chunks; scatter several with different seeds.
     TAGS: rock, stone, boulder, pebble, cliff, nature, terrain, organic
+    RANGES: roughness 0.0-0.8, flat_base 0.0-0.9
     EXAMPLE:
         rocks = [make_rock(f"Rock_{i}", (0.5 - 0.12 * i, 0.4 - 0.1 * i, 0.3 - 0.06 * i), (0.5 * i - 0.5, 0, 0), seed=i)
                  for i in range(3)]

@@ -13,6 +13,7 @@ def mat_wood(objs, species="oak", painted=None):
     """Wood with grain along each part's long axis. species: oak, walnut, pine, cherry, birch, mahogany, teak,
     weathered, dark. painted=(r, g, b) gives painted wood (no grain, satin).
     TAGS: material, wood, timber, oak, walnut, pine, grain, furniture
+    OPTIONS: species=oak|walnut|pine|cherry|birch|mahogany|teak|weathered|dark
     EXAMPLE:
         b = box("Plank", (0.6, 0.15, 0.03), (0, 0, 0.015), bevel=0.004)
         mat_wood(b, "walnut")
@@ -26,6 +27,7 @@ def mat_fabric(objs, color=(0.35, 0.38, 0.45), kind="linen"):
     """Upholstery and cloth. kind: linen / wool / cotton (woven bump), velvet (soft sheen), leather (smooth, semi
     glossy).
     TAGS: material, fabric, cloth, linen, velvet, leather, upholstery, cushion, curtain
+    OPTIONS: kind=linen|wool|cotton|velvet|leather
     EXAMPLE:
         c = soft_box("Cushion", (0.5, 0.5, 0.12), (0, 0, 0.06))
         mat_fabric(c, (0.55, 0.3, 0.25), "velvet")
@@ -51,6 +53,7 @@ def mat_metal(objs, kind="steel"):
     """Metal with brushed streaks. kind: steel, chrome, brass, copper, gold, iron (cast, dark), aluminium,
     black (powder coated), rusty.
     TAGS: material, metal, steel, chrome, brass, copper, iron, gold, aluminium
+    OPTIONS: kind=steel|chrome|brass|copper|gold|iron|aluminium|black|rusty
     EXAMPLE:
         s = make_turned_solid("Knob", outline=[[0, 1], [0.6, 0.9], [1, 0.3]], height=0.05, max_radius=0.03)
         mat_metal(s, "brass")
@@ -102,6 +105,7 @@ def mat_stone(objs, kind="granite"):
     """Rough stone surface with small bumps. kind: granite, marble (polished), concrete, sandstone, slate, brick,
     mossy.
     TAGS: material, stone, rock, granite, marble, concrete, brick, slate
+    OPTIONS: kind=granite|marble|concrete|sandstone|slate|brick|mossy
     EXAMPLE:
         r = make_rock("Rock")
         mat_stone(r, "sandstone")
@@ -114,6 +118,7 @@ def mat_plant(objs, kind="leaf", color=None):
     """Plant materials. kind: leaf (green, slightly glossy), dry_leaf, bark (dark streaked wood), petal (pass color),
     moss, grass.
     TAGS: material, plant, leaf, bark, petal, flower, moss, grass, foliage
+    OPTIONS: kind=leaf|dry_leaf|bark|petal|moss|grass
     EXAMPLE:
         l = make_leaf_cluster("Leaves", radius=0.3, location=(0, 0, 0.22), count=60, leaf_size=0.07, ground=True)
         mat_plant(l, "leaf")

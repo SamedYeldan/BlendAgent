@@ -46,9 +46,38 @@ def _section(doc: str, key: str) -> str:
     return m.group(1) if m else ""
 
 
+def _ranges(text: str) -> dict[str, tuple[float, float]]:
+    """'seat_width 0.38-0.56, seat_height 0.4-0.8' -> {"seat_width": (0.38, 0.56), ...}"""
+    out = {}
+    for m in re.finditer(r"([a-z_]+)\s+(-?[\d.]+)\s*(?:-|\.\.)\s*(-?[\d.]+)", text):
+        out[m.group(1)] = (float(m.group(2)), float(m.group(3)))
+    return out
+
+
+def _options(text: str) -> dict[str, list[str]]:
+    """'leg=square|tapered; back=slats|panel' -> {"leg": ["square", "tapered"], ...}"""
+    out = {}
+    for m in re.finditer(r"([a-z_]+)\s*=\s*([A-Za-z0-9_|]+)", text):
+        out[m.group(1)] = m.group(2).split("|")
+    return out
+
+
+def _defaults(args: ast.arguments) -> dict:
+    names = [a.arg for a in args.args]
+    out = {}
+    for n, d in zip(names[len(names) - len(args.defaults):], args.defaults):
+        try:
+            out[n] = ast.literal_eval(d)
+        except ValueError:
+            out[n] = None
+    return out
+
+
 @lru_cache(maxsize=1)
 def catalog() -> dict[str, dict]:
-    """{function name: {name, category, signature, summary, tags, example, doc}} for every public part."""
+    """{function name: {name, category, signature, params, defaults, ranges, options, summary, tags, example}}
+    for every public part. RANGES / OPTIONS (docstring sections) are the plausible values the form compiler
+    enforces (numbers are clamped, unknown options fall back to the default)."""
     out = {}
     for path in part_files():
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -60,6 +89,8 @@ def catalog() -> dict[str, dict]:
             out[node.name] = {
                 "name": node.name, "category": path.stem.lstrip("_"),
                 "signature": f"{node.name}({ast.unparse(node.args)})",
+                "params": [a.arg for a in node.args.args], "defaults": _defaults(node.args),
+                "ranges": _ranges(_section(doc, "RANGES")), "options": _options(_section(doc, "OPTIONS")),
                 "summary": " ".join(summary.split()),
                 "tags": " ".join(_section(doc, "TAGS").split()),
                 "example": textwrap.dedent(_section(doc, "EXAMPLE")).strip(),
@@ -76,6 +107,10 @@ def catalog_text(names: list[str] | None = None, with_examples: bool = False) ->
         if not p:
             continue
         lines.append(f"- {p['signature']}\n  {p['summary']}")
+        if p["options"]:
+            lines.append("  Options: " + "; ".join(f"{k} = {' | '.join(v)}" for k, v in p["options"].items()))
+        if p["ranges"]:
+            lines.append("  Plausible sizes (m): " + ", ".join(f"{k} {lo}-{hi}" for k, (lo, hi) in p["ranges"].items()))
         if with_examples and p["example"]:
             lines.append("  Example:\n" + textwrap.indent(p["example"], "    "))
     return "\n".join(lines)

@@ -14,6 +14,8 @@ def make_wheel(name, radius=0.33, width=0.09, location=(0, 0, 0), spokes=0, rim_
     toy). axis: direction of the axle ("X" = rolls along Y, "Y" = rolls along X). location = the point where the
     tyre touches the floor. Returns [tyre, rim, hub(+spokes)].
     TAGS: wheel, tyre, tire, rim, hub, spokes, car, bicycle, cart, wagon, vehicle, mechanical
+    RANGES: radius 0.03-1.2, width 0.01-0.5, spokes 0-48, rim_ratio 0.3-0.95
+    OPTIONS: axis=X|Y
     EXAMPLE:
         a = make_wheel("Car_Wheel", 0.33, 0.2, (-0.5, 0, 0))
         b = make_wheel("Bike_Wheel", 0.34, 0.04, (0.5, 0, 0), spokes=24, rim_ratio=0.9)
@@ -75,6 +77,7 @@ def make_gear(name, radius=0.05, thickness=0.012, teeth=18, location=(0, 0, 0), 
     chainring, sprocket). Lies flat by default; upright=True stands it on its edge facing -Y.
     location = bottom centre.
     TAGS: gear, cog, sprocket, clockwork, machine, mechanical, steampunk, teeth
+    RANGES: radius 0.005-1.0, thickness 0.002-0.2, teeth 6-120
     EXAMPLE:
         g = make_gear("Gear", 0.06, 0.012, 20, upright=True)
         mat_metal(g, "brass")
@@ -107,6 +110,8 @@ def make_bolt(name, radius=0.004, location=(0, 0, 0), kind="hex", length=0.0, fa
     (rivet, button-head screw), "slot" (slotted screw), "cross" (Phillips). length > 0 adds the threaded shaft
     going INTO the surface. radius = shaft radius (head is ~1.8x).
     TAGS: bolt, screw, nut, rivet, fastener, hardware, mechanical, metal, detail
+    RANGES: radius 0.001-0.05, length 0.0-0.5
+    OPTIONS: kind=hex|dome|slot|cross; facing=+Z|-Y|-Z
     EXAMPLE:
         heads = [make_bolt(f"Bolt_{k}", 0.006, (0.04 * i - 0.06, 0, 0), kind=k, washer=(k == "hex"))
                  for i, k in enumerate(("hex", "dome", "slot", "cross"))]
@@ -151,6 +156,8 @@ def make_dial_knob(name, radius=0.02, height=0.018, location=(0, 0, 0), ridges=3
     thermostat, safe dial. location = mounting point on the surface; facing "+Z" (on a top surface) or "-Y" (on a
     front panel).
     TAGS: knob, dial, control, stove, oven, radio, amplifier, button, mechanical, electronics
+    RANGES: radius 0.005-0.08, height 0.005-0.06, ridges 8-60
+    OPTIONS: facing=+Z|-Y
     EXAMPLE:
         k = make_dial_knob("Knob", 0.022, 0.02)
         mat_plastic(k, (0.08, 0.08, 0.09))
@@ -170,6 +177,7 @@ def make_cable(name, p1, p2, sag=0.15, radius=0.005):
     """Cable / wire / rope / chain-like line hanging between two world points with a natural sag (power lines,
     lamp cords, ropes between posts, hammock ropes, washing lines). sag = how far the middle hangs down.
     TAGS: cable, wire, rope, cord, power line, hanging, sag, catenary, mechanical
+    RANGES: sag 0.0-3.0, radius 0.001-0.1
     EXAMPLE:
         posts = [box(f"Post_{i}", (0.06, 0.06, 1.2), (x, 0, 0.6)) for i, x in enumerate((-0.8, 0.8))]
         c = make_cable("Rope", (-0.8, 0, 1.15), (0.8, 0, 1.15), sag=0.25, radius=0.008)
@@ -190,6 +198,7 @@ def make_pipe(name, points, radius=0.03, bend_radius=None, flanges=True):
     """Pipe through 3D world points with STRAIGHT runs and smooth bends at the corners, optional flanges at both
     ends (plumbing, industrial pipes, exhaust, railings with round bends, drain pipes, conduits, a handrail).
     TAGS: pipe, tube, plumbing, industrial, flange, elbow, conduit, exhaust, handrail, mechanical
+    RANGES: radius 0.004-0.6
     EXAMPLE:
         p = make_pipe("Pipe", [(-0.6, 0, 0.0), (-0.6, 0, 0.6), (0.4, 0, 0.6), (0.4, 0.4, 0.6)], 0.04)
         mat_metal(p, "copper")
@@ -236,6 +245,7 @@ def make_panel(name, size=(0.4, 0.3), location=(0, 0, 0), depth=0.01, screws=Tru
     louvres: access panels, control panels, machine covers, signs, name plates, electrical boxes, speaker grilles.
     location = bottom centre of its BACK face (put it on the front of a box at y = box front).
     TAGS: panel, plate, cover, access panel, control panel, vent, louvre, sign, machine, electronics, mechanical
+    RANGES: depth 0.002-0.05, vents 0-20, corner_radius 0.0-0.1
     EXAMPLE:
         p = make_panel("Panel", (0.4, 0.3), (0, 0, 0), vents=5)
         mat_metal(p, "aluminium")

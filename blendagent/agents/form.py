@@ -1,0 +1,238 @@
+"""Form mode: the LLM fills in a FORM of tested part / template calls; the system writes and checks the code.
+
+The LLM never writes bpy code or raw coordinates for the main structure. It decides WHAT to build:
+
+    {"calls": [{"id": "glass",  "fn": "make_vessel", "args": {"height": 0.1, "wall": 0.0015}},
+               {"id": "saucer", "fn": "make_plate",  "args": {"radius": 0.065}},
+               {"id": "glass_on_saucer", "fn": "place_on", "on": ["glass"], "support": "saucer"},
+               {"fn": "mat_glass", "on": ["glass", "saucer"]}],
+     "script": null}
+
+compile_form() turns it into a bpy script deterministically:
+  - unknown parts / arguments are dropped, numbers outside a part's RANGES are clamped, unknown OPTIONS fall
+    back to the default (all reported as notes, which go back to the LLM on the next round),
+  - an outline MEASURED from photos goes into make_vessel / make_turned_solid unchanged,
+  - place_on / settle put items on their supports using the real built geometry (no position maths).
+
+fill_form() / revise_form(): one LLM call each (Groq gpt-oss-120b by default).
+Plain Python with clean signatures (MCP-ready like the other tools).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+
+from blendagent import parts as parts_lib
+from blendagent.llm import FINAL_MODEL, chat
+
+_ON_PARAMS = {"objs", "obj", "target"}               # first parameter = objects acted on ("on" in the form)
+_GROUPING = ("array_", "along_", "scatter", "mirror_")
+TEMPLATES = ["make_chair_frame", "make_table_frame", "make_cabinet"]
+
+
+def _var(i: int, call: dict) -> str:
+    base = re.sub(r"[^a-zA-Z0-9_]", "_", str(call.get("id") or call.get("fn") or "part"))
+    return f"p{i}_{base}"[:40]
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _normalise(fn: str, args: dict, notes: list[str]) -> None:
+    """Common misreadings of a size, fixed BEFORE clamping (e.g. a chair's back height given above the seat)."""
+    if fn == "make_chair_frame" and _num(args.get("back_height")) is not None:
+        seat = _num(args.get("seat_height")) or parts_lib.catalog()[fn]["defaults"]["seat_height"]
+        if _num(args["back_height"]) < seat + 0.15:
+            args["back_height"] = round(seat + max(_num(args["back_height"]), 0.3), 3)
+            notes.append(f"{fn}: back_height is the TOTAL height from the floor; read it as {args['back_height']}")
+
+
+def check_args(fn: str, args: dict) -> tuple[dict, list[str]]:
+    """Keep only real parameters, clamp numbers into the part's plausible RANGES, fix unknown OPTIONS."""
+    p = parts_lib.catalog()[fn]
+    out, notes = {}, []
+    args = dict(args or {})
+    _normalise(fn, args, notes)
+    for k, v in (args or {}).items():
+        if k not in p["params"] or k == "name" or k in _ON_PARAMS:
+            notes.append(f"{fn}: '{k}' is not a parameter (ignored)")
+            continue
+        if k in p["ranges"] and _num(v) is not None and not isinstance(v, bool):
+            lo, hi = p["ranges"][k]
+            x = min(max(_num(v), lo), hi)
+            if x != _num(v):
+                notes.append(f"{fn}: {k}={v} is implausible, clamped to {x} (allowed {lo}-{hi})")
+            v = int(round(x)) if isinstance(p["defaults"].get(k), int) and not isinstance(p["defaults"].get(k), bool) \
+                else round(x, 4)
+        if k in p["options"] and v not in p["options"][k]:
+            if v is None or str(v).lower() == "none":
+                v = None if "none" not in p["options"][k] else "none"
+            else:
+                notes.append(f"{fn}: {k}='{v}' is not an option ({' | '.join(p['options'][k])}); default used")
+                v = p["defaults"].get(k)
+        out[k] = v
+    return out, notes
+
+
+def compile_form(form: dict, english_name: str, subject: dict | None = None) -> tuple[str, list[str]]:
+    """Return (bpy script, notes about dropped / fixed entries). Deterministic, no LLM."""
+    subject = subject or {}
+    cat = parts_lib.catalog()
+    asset_name = re.sub(r"[^A-Za-z0-9]+", "_", english_name or "Asset").strip("_") or "Asset"
+    lines = ["import bpy", "import math", "", "_all = []"]
+    notes, ids = [], {}
+    for i, call in enumerate(form.get("calls") or []):
+        if not isinstance(call, dict):
+            continue
+        fn = str(call.get("fn") or "").strip().rstrip("()")
+        if fn not in cat or fn == "asset":
+            notes.append(f"unknown part '{fn}' skipped")
+            continue
+        args, n = check_args(fn, dict(call.get("args") or {}))
+        notes += n
+        if fn in ("make_vessel", "make_turned_solid") and subject.get("silhouette_source") and subject.get("silhouette"):
+            args["outline"] = subject["silhouette"]            # measured from photos: never guessed
+            if subject.get("aspect") and args.get("height"):
+                args["max_radius"] = round(float(args["height"]) / float(subject["aspect"]) / 2, 4)
+        v = _var(i, call)
+        params = cat[fn]["params"]
+        if fn in ("place_on", "settle"):
+            targets = [ids[t] for t in (call.get("on") or []) if t in ids]
+            if fn == "place_on":
+                sup = ids.get(str(call.get("support") or ""))
+                if not targets or not sup:
+                    notes.append("place_on needs 'on' (ids to move) and 'support' (an id): skipped")
+                    continue
+                lines.append(f"place_on(_flat([{', '.join(targets)}]), _flat([{sup}])"
+                             f"{', ' + ', '.join(f'{k}={x!r}' for k, x in args.items()) if args else ''})")
+            else:
+                lines.append(f"settle([{', '.join(targets) or '*_all'}])")
+            continue
+        argtxt = ", ".join(f"{k}={x!r}" for k, x in args.items())
+        if params and params[0] in _ON_PARAMS:
+            targets = [ids[t] for t in (call.get("on") or []) if t in ids] or ["_all"]
+            lines.append(f"{v} = {fn}(_flat([{', '.join(targets)}]){', ' + argtxt if argtxt else ''})")
+            if fn.startswith(_GROUPING):
+                lines.append(f"_all.append({v})")
+        else:
+            nm = f"{asset_name}_{call.get('id') or fn.replace('make_', '')}"
+            lines.append(f"{v} = {fn}({nm!r}{', ' + argtxt if argtxt else ''})")
+            lines.append(f"_all.append({v})")
+        ids[str(call.get("id") or v)] = v
+    if not any(str(c.get("fn", "")).startswith("mat_") for c in form.get("calls") or [] if isinstance(c, dict)):
+        notes.append("no material was given: every part needs a mat_* entry")
+    if form.get("script"):
+        lines += ["", "# --- extra lines from the form ---", str(form["script"]).strip(), ""]
+        lines.append("_all += [o for o in bpy.context.scene.objects if o.parent is None and o.type != 'EMPTY' "
+                     "and o not in _flat(_all)]")
+    lines.append(f"asset({asset_name!r}, _flat(_all))")
+    return "\n".join(lines) + "\n", notes
+
+
+def parse_json(text: str) -> dict:
+    m = re.search(r"\{.*\}", text or "", re.DOTALL)
+    if not m:
+        return {}
+    raw = m.group(0)
+    for attempt in (raw, re.sub(r",\s*([}\]])", r"\1", raw), re.sub(r"//[^\n]*", "", raw)):
+        try:
+            data = json.loads(attempt)
+            return data if isinstance(data, dict) else {}
+        except json.JSONDecodeError:
+            continue
+    return {}
+
+
+def _subject_text(prompt: str, subject: dict, facts: str = "") -> str:
+    out = [f'Build: "{prompt}" (the request may be Turkish).']
+    if subject.get("english_name"):
+        out.append(f"It is: {subject['english_name']}.")
+    if subject.get("features"):
+        out.append("Defining features (every one must be visible): " + "; ".join(subject["features"]))
+    if subject.get("size"):
+        out.append(f"Typical real size [x, y, z] in metres: {subject['size']}")
+    if subject.get("materials"):
+        out.append("Real materials: " + "; ".join(subject["materials"]))
+    if subject.get("silhouette_source"):
+        out.append(f"Its front outline was MEASURED from {subject['silhouette_source']}; the system puts it into "
+                   "make_vessel / make_turned_solid automatically (do not give an outline).")
+    if facts:
+        out.append("Facts from a web search (may be noisy):\n" + facts)
+    return "\n".join(out)
+
+
+FORM_RULES = """Do NOT write code. Fill in a FORM: a list of calls to the tested part functions below; the system
+writes the code, builds it in Blender and checks it. Rules:
+- If a structure template fits (make_chair_frame, make_table_frame, make_cabinet), use ONE template call. Start from
+  its default values and set only what this object needs (style options that make its defining features, sizes).
+  Read what each size means (seat only vs overall width, TOTAL height vs height above the seat).
+- Turned objects (glass, cup, vase, bottle, bowl, lamp base): make_vessel / make_turned_solid / make_stemmed_vessel /
+  make_bottle with height and wall. Things it comes with (a saucer = make_plate, a lid = make_lid) as separate calls,
+  only when the request implies them, then {"fn": "place_on", "on": ["glass"], "support": "saucer"}.
+- Several parts that you build yourself: give "location": [x, y, z] in args (front faces -Y, the object stands on
+  z = 0) and use place_on / settle so nothing floats; mirror_copy / array_* repeat parts ("on" = ids).
+- Every object needs a material: {"fn": "mat_wood", "on": ["chair"], "args": {"species": "pine"}} (mat_fabric,
+  mat_metal, mat_glass, mat_ceramic, mat_plastic, mat_stone, mat_plant).
+- Give every object call a short "id". Options must be one of the listed values; sizes in metres within the
+  plausible ranges.
+- Only when NO template / part combination can make the object, add "script": a few Python lines that call the
+  parts (they are predefined; never redefine them or use their names as variables).
+Return ONLY JSON: {"calls": [...], "script": null, "why": "one short sentence"}"""
+
+
+def _names(parts: list[str] | None, form: dict | None = None) -> list[str]:
+    used = [c.get("fn") for c in (form or {}).get("calls") or [] if isinstance(c, dict)]
+    base = list(parts or []) + used + TEMPLATES + ["place_on", "settle"]
+    return list(dict.fromkeys(n for n in base if n in parts_lib.catalog()))
+
+
+def fill_form(prompt: str, subject: dict, parts: list[str], facts: str = "", model: str = FINAL_MODEL) -> dict:
+    """First form. Returns {form, code, notes, llm_calls}."""
+    text = (_subject_text(prompt, subject, facts) + "\n\n" + FORM_RULES + "\n\nParts you can use:\n"
+            + parts_lib.catalog_text(_names(parts), with_examples=True))
+    reply = chat([{"role": "system", "content": "You design 3D assets for Blender by filling in a form of tested "
+                                                "parts. Answer with JSON only."},
+                  {"role": "user", "content": text}], model=model, max_tokens=4000)
+    form = parse_json(reply)
+    code, notes = compile_form(form, subject.get("english_name") or prompt, subject)
+    return {"form": form, "code": code, "notes": notes, "llm_calls": 1}
+
+
+def revise_form(prompt: str, subject: dict, form: dict, problems: list[str], parts: list[str] | None = None,
+                facts: str = "", request: str | None = None, notes: list[str] | None = None,
+                model: str = FINAL_MODEL) -> dict:
+    """Corrected form after checks / a reviewer (or a user's edit request). Returns {form, code, notes, llm_calls}."""
+    if request:
+        ask = f'The user looked at the result and asks for this CHANGE: "{request}" (may be Turkish). Change exactly ' \
+              "that in the form and keep everything else."
+    else:
+        ask = "The result was checked and has these problems:\n- " + "\n- ".join(problems or ["unknown"])
+        ask += ("\nFix them by changing the form: other template options, sizes, extra parts, place_on. Keep what "
+                "was fine.")
+    if notes:
+        ask += "\nThe system also corrected / ignored these entries of your form:\n- " + "\n- ".join(notes[:10])
+    text = (_subject_text(prompt, subject, facts) + "\n\nCURRENT FORM:\n" + json.dumps(form, indent=1) + "\n\n" + ask
+            + "\n\n" + FORM_RULES + "\n\nParts you can use:\n" + parts_lib.catalog_text(_names(parts, form)))
+    reply = chat([{"role": "system", "content": "You design 3D assets for Blender by filling in a form of tested "
+                                                "parts. Answer with JSON only."},
+                  {"role": "user", "content": text}], model=model, max_tokens=4000)
+    new = parse_json(reply) or form
+    code, n = compile_form(new, subject.get("english_name") or prompt, subject)
+    return {"form": new, "code": code, "notes": n, "llm_calls": 1}
+
+
+def form_to_text(form: dict | None) -> str:
+    """Short human / reviewer readable summary of a form."""
+    lines = []
+    for c in (form or {}).get("calls") or []:
+        if isinstance(c, dict):
+            args = ", ".join(f"{k}={v}" for k, v in (c.get("args") or {}).items())
+            tgt = f" on {c.get('on')}" if c.get("on") else ""
+            lines.append(f"- {c.get('id') or ''} {c.get('fn')}({args}){tgt}".strip())
+    return "\n".join(lines)
+

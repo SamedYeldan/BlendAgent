@@ -223,3 +223,93 @@ def join(objs, name):
     obj = bpy.context.active_object
     obj.name = name
     return obj
+
+
+def _world_bounds(objs):
+    bpy.context.view_layer.update()
+    pts = [o.matrix_world @ Vector(c) for o in _flat(objs) if o.type == "MESH" for c in o.bound_box]
+    if not pts:
+        return None
+    return (Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts))),
+            Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts))))
+
+
+def _shift(objs, d):
+    for o in _flat(objs):
+        if o.parent is None:
+            o.location = Vector(o.location) + d
+
+
+def place_on(objs, support, align="center", offset=(0.0, 0.0)):
+    """Put objects ON TOP of a support so they really touch: a glass on its saucer, a lamp on a table, a lid on
+    a pot, a vase on a shelf, a roof on walls. align "center": centred over the support (plus offset (dx, dy));
+    "keep": keep their x / y. Works on the real built geometry, so no position maths is needed.
+    TAGS: place, stack, on top, support, rest, snap, layout, constraint
+    EXAMPLE:
+        plate = make_plate("Saucer", radius=0.065, depth=0.012, well_radius=0.025)
+        cup = make_vessel("Cup", height=0.08, max_radius=0.035, location=(0.3, 0, 0.2))
+        place_on(cup, plate)
+        mat_ceramic([plate, cup])
+    """
+    sb, ob = _world_bounds(support), _world_bounds(objs)
+    if not sb or not ob:
+        return objs
+    if align == "center":
+        c_s, c_o = (sb[0] + sb[1]) / 2, (ob[0] + ob[1]) / 2
+        _shift(objs, Vector((c_s.x - c_o.x + offset[0], c_s.y - c_o.y + offset[1], 0)))
+    top = sb[1].z
+    if align == "center":            # sits in the support's dish / well: lowest support point under its centre
+        top = _surface_z(support, (sb[0] + sb[1]) / 2 + Vector((offset[0], offset[1], 0)), sb[1].z)
+    _shift(objs, Vector((0, 0, top - ob[0].z)))
+    return objs
+
+
+def _surface_z(support, xy, fallback, start=None):
+    """Height of the support's upper surface at a point (ray cast down from `start`, default 1 m above
+    `fallback`), e.g. the well of a saucer. Returns `fallback` when nothing is hit."""
+    from mathutils.bvhtree import BVHTree
+    best = None
+    deps = bpy.context.evaluated_depsgraph_get()
+    for o in _flat(support):
+        if o.type != "MESH":
+            continue
+        bvh = BVHTree.FromObject(o, deps)
+        inv = o.matrix_world.inverted()
+        origin = inv @ Vector((xy.x, xy.y, (fallback + 1.0) if start is None else start))
+        direction = (inv.to_3x3() @ Vector((0, 0, -1))).normalized()
+        hit = bvh.ray_cast(origin, direction)
+        if hit[0] is not None:
+            z = (o.matrix_world @ hit[0]).z
+            best = z if best is None else max(best, z)
+    return best if best is not None else fallback
+
+
+def settle(groups):
+    """Drop every group (an object or a list of objects) straight down until it rests on the floor or on a group
+    below it (by bounding boxes), so nothing floats and nothing sinks. Groups are settled bottom-up. Use it once
+    after placing several independent items (a still life, things on a shelf).
+    TAGS: settle, gravity, drop, floor, rest, snap, layout, constraint
+    EXAMPLE:
+        a = make_rock("Rock", (0.5, 0.4, 0.3), (0, 0, 0.6), seed=1)
+        b = make_bowl("Bowl", location=(0, 0, 1.4))
+        settle([a, b])
+        mat_stone(a)
+        mat_ceramic(b)
+    """
+    items = [(g, _world_bounds(g)) for g in groups]
+    items = [(g, b) for g, b in items if b]
+    items.sort(key=lambda gb: gb[1][0].z)
+    placed = []
+    for g, b in items:
+        floor = 0.0
+        if placed:       # real surfaces under the group's footprint (centre + inner points), not bounding boxes
+            lo, hi = b[0], b[1]
+            for fx in (0.5, 0.3, 0.7):
+                for fy in (0.5, 0.3, 0.7):
+                    xy = Vector((lo.x + (hi.x - lo.x) * fx, lo.y + (hi.y - lo.y) * fy, 0))
+                    z = _surface_z(placed, xy, -1e9, start=b[0].z + 0.02)
+                    if z <= b[0].z + 0.02:
+                        floor = max(floor, z)
+        _shift(g, Vector((0, 0, floor - b[0].z)))
+        placed += _flat(g)
+    return groups
