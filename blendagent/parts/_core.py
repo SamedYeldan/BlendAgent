@@ -231,6 +231,22 @@ def _pick(objs, pattern):
     return [o for o in _flat(objs) if any(w in o.name.lower() for w in words)]
 
 
+def _mats(objs):
+    """The materials the objects have now."""
+    return {o.active_material for o in _flat(objs) if getattr(o, "active_material", None)}
+
+
+def _spread(objs, old, new):
+    """Give `new` to every object still wearing one of the `old` materials: a material picked for the sofa's
+    cushions also covers its base and back frame, which wore the same default fabric."""
+    if not new or not old:
+        return
+    for o in _flat(objs):
+        if getattr(o, "data", None) is not None and hasattr(o.data, "materials") and o.active_material in old:
+            o.data.materials.clear()
+            o.data.materials.append(new)
+
+
 def _world_bounds(objs):
     bpy.context.view_layer.update()
     pts = [o.matrix_world @ Vector(c) for o in _flat(objs) if o.type == "MESH" for c in o.bound_box]

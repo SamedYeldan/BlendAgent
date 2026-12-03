@@ -49,6 +49,25 @@ def matching_templates(subject: dict | None) -> list[str]:
     return out or list(_UNPAINTED)       # nothing named: the furniture skeletons, as before (e.g. a stool, a bench)
 
 
+# Material functions an LLM invents (the real test asked for "mat_leather" and got grey linen): mapped to the real
+# function + option instead of being dropped.
+FN_ALIASES = {
+    **{f"mat_{k}": ("mat_fabric", {"kind": k}) for k in ("leather", "velvet", "linen", "cotton", "wool")},
+    "mat_cloth": ("mat_fabric", {}), "mat_upholstery": ("mat_fabric", {}),
+    **{f"mat_{k}": ("mat_metal", {"kind": k}) for k in ("steel", "chrome", "brass", "copper", "gold", "iron",
+                                                         "aluminium", "rusty")},
+    "mat_aluminum": ("mat_metal", {"kind": "aluminium"}),
+    **{f"mat_{k}": ("mat_wood", {"species": k}) for k in ("oak", "walnut", "pine", "cherry", "birch", "mahogany",
+                                                           "teak")},
+    **{f"mat_{k}": ("mat_stone", {"kind": k}) for k in ("marble", "granite", "concrete", "brick", "slate",
+                                                         "sandstone")},
+    "mat_porcelain": ("mat_ceramic", {}), "mat_clay": ("mat_ceramic", {"glazed": False}),
+    "mat_terracotta": ("mat_ceramic", {"glazed": False}), "mat_rubber": ("mat_plastic", {"glossy": False}),
+    "mat_leaf": ("mat_plant", {"kind": "leaf"}), "mat_bark": ("mat_plant", {"kind": "bark"}),
+    "mat_emission": ("mat_light", {}), "mat_emissive": ("mat_light", {}),
+}
+
+
 def _var(i: int, call: dict) -> str:
     base = re.sub(r"[^a-zA-Z0-9_]", "_", str(call.get("id") or call.get("fn") or "part"))
     return f"p{i}_{base}"[:40]
@@ -108,6 +127,11 @@ def compile_form(form: dict, english_name: str, subject: dict | None = None) -> 
         if not isinstance(call, dict):
             continue
         fn = str(call.get("fn") or "").strip().rstrip("()")
+        if fn not in cat and fn in FN_ALIASES:
+            real, preset = FN_ALIASES[fn]
+            notes.append(f"'{fn}' does not exist: used {real}({', '.join(f'{k}={v!r}' for k, v in preset.items())})")
+            call = {**call, "fn": real, "args": {**preset, **(call.get("args") or {})}}
+            fn = real
         if fn not in cat or fn == "asset":
             notes.append(f"unknown part '{fn}' skipped")
             continue
@@ -137,8 +161,14 @@ def compile_form(form: dict, english_name: str, subject: dict | None = None) -> 
             objs = f"_flat([{', '.join(targets)}])"
             sel = re.sub(r"[^A-Za-z0-9_| ]", "", str(call.get("select") or "")).strip("| ")
             if sel:                                     # only the parts whose name contains one of the words
-                objs = f"_pick({objs}, {sel!r})"
-            lines.append(f"{v} = {fn}({objs}{', ' + argtxt if argtxt else ''})")
+                whole = objs
+                lines.append(f"_sel = _pick({whole}, {sel!r})")
+                lines.append("_old = _mats(_sel)")
+                lines.append(f"{v} = {fn}(_sel{', ' + argtxt if argtxt else ''})")
+                if fn.startswith("mat_"):               # same default material elsewhere -> same new one
+                    lines.append(f"_spread({whole}, _old, {v})")
+            else:
+                lines.append(f"{v} = {fn}({objs}{', ' + argtxt if argtxt else ''})")
             if fn.startswith(_GROUPING):
                 lines.append(f"_all.append({v})")
         else:
