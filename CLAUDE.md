@@ -70,8 +70,10 @@ signatures for this), final benchmark with `openai/gpt-oss-120b`.
   **Open (2026-12-01 real test, n=1):** (1) cat: scout read "oturan kedi" as a plush toy -> critic judged it as a
   toy, score 7 (fixed in the scout prompt: keep the literal meaning; not re-tested). (2) cactus: the scout reply
   was unusable, the run fell back to the old Planner + ReAct code loop and burned Groq calls (stopped by hand);
-  fixed: scout retries once, then keeps the form path with a minimal subject; not re-tested. Next: re-run cat +
-  cactus (ask Samed first), then Phase 5 (benchmark, MCP).
+  fixed: scout retries once, then keeps the form path with a minimal subject. Re-test 2026-12-03 (n=1): both took
+  the neural path with 1 Groq call each (TRELLIS, textured): cat 9 min, score 5 (face details / short tail),
+  cactus 7 min, score 8 but not approved (only the lite critic ensemble answered, it needs 9). Next: Phase 5
+  (benchmark, MCP).
 
 - 2026-12-01 Stage 3 (library growth, no Groq used): new templates `make_sofa` (sofa / armchair / loveseat),
   `make_bed` (draped blanket, pillows), `make_lamp` (table / floor / desk, glowing bulb via `mat_light`), `make_tree`
