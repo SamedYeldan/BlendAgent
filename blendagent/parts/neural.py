@@ -97,7 +97,7 @@ def _drop_debris(obj, keep=0.02):
     return obj
 
 
-def import_generated(name, path, size=(0.0, 0.0, 0.0), location=(0, 0, 0), image=None, faces=40000, up="Y",
+def import_generated(name, path, size=(0.0, 0.0, 0.0), location=(0, 0, 0), image=None, faces=60000, up="Y",
                      facing=0.0, base_color=None):
     """A mesh made by an image-to-3D model (.glb / .obj file) as a finished asset. size = real (x, y, z) in metres:
     the mesh is scaled uniformly so its HEIGHT matches size z (or its longest side matches the largest value when

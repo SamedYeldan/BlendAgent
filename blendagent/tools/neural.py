@@ -81,7 +81,7 @@ def cutout(image: Path, out: Path) -> tuple[Path, Path]:
     return cut_path, tex
 
 
-def _trellis(cut: Path, out: Path, seed: int) -> Path:
+def _trellis(cut: Path, out: Path, seed: int, simplify: float = 0.8, texture: int = 2048) -> Path:
     from gradio_client import handle_file
     c = _client(TRELLIS)
     try:
@@ -91,7 +91,7 @@ def _trellis(cut: Path, out: Path, seed: int) -> Path:
     pre = c.predict(image=handle_file(str(cut)), api_name="/preprocess_image")
     res = c.predict(image=handle_file(pre), multiimages=[], seed=seed, ss_guidance_strength=7.5, ss_sampling_steps=12,
                     slat_guidance_strength=3.0, slat_sampling_steps=12, multiimage_algo="stochastic",
-                    mesh_simplify=0.95, texture_size=1024, api_name="/generate_and_extract_glb")
+                    mesh_simplify=simplify, texture_size=texture, api_name="/generate_and_extract_glb")
     glb = next(x for x in res if isinstance(x, str) and x.endswith(".glb"))
     dst = out / "mesh_trellis.glb"
     shutil.copy(glb, dst)
