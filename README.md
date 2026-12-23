@@ -1,4 +1,4 @@
 # BlendAgent
-Ahmet Samed Yeldan
+#Ahmet Samed Yeldan
 #Nevin Malkoç
 #Tina Türkay 
